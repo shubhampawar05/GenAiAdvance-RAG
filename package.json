@@ -1,0 +1,39 @@
+{
+  "name": "genai-advance-rag",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "infra:up": "docker compose up -d",
+    "infra:down": "docker compose down",
+    "index": "tsx src/indexing/index-docs.ts",
+    "typecheck": "tsc --noEmit",
+    "translate": "tsx src/query/demo-translate.ts",
+    "retrieve": "tsx src/query/demo-retrieve.ts",
+    "test": "tsx --test \"src/**/*.test.ts\"",
+    "ask": "tsx src/query/demo-ask.ts",
+    "crag": "tsx src/query/demo-crag.ts",
+    "guarded": "tsx src/query/demo-guarded.ts",
+    "server": "tsx watch src/server.ts",
+    "worker": "tsx src/worker.ts",
+    "client": "tsx src/client.ts"
+  },
+  "dependencies": {
+    "@langchain/core": "^1.5.1",
+    "@langchain/textsplitters": "^1.0.2",
+    "@qdrant/js-client-rest": "^1.20.0",
+    "bullmq": "^6.7.10",
+    "dotenv": "^18.0.10",
+    "express": "^5.3.0",
+    "ioredis": "^6.1.0",
+    "openai": "^7.65.0",
+    "pdf-parse": "^2.4.5",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@types/express": "^5.0.6",
+    "@types/node": "^26.6.11",
+    "tsx": "^4.23.15",
+    "typescript": "^7.0.2"
+  }
+}

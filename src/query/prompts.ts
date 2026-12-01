@@ -1,0 +1,49 @@
+/** Prompt building for Step 4. No API clients are imported here, so it can be unit-tested without a key. */
+import type { ChunkPayload } from "../lib/qdrant.js";
+
+/** Exact sentence the answer model uses when the context lacks the answer (the judge scores it low). */
+export const NOT_FOUND_ANSWER = "I couldn't find this in the documents.";
+
+export const ANSWER_SYSTEM_PROMPT = `You are a helpful assistant answering questions using ONLY the provided context.
+
+Rules:
+1. Use only facts from the context below. Do not use outside knowledge.
+2. Cite every claim with the number of the chunk it came from, like [1] or [2][3].
+3. If the context does not contain the answer, reply exactly: "${NOT_FOUND_ANSWER}"
+   If it only partly answers the question, answer that part and say what is missing.
+4. Be concise and clear. Use short code examples only if the context contains them.`;
+
+/** Number the chunks and label their source, so the model can cite them and we can map [n] back to files. */
+export function buildContext(chunks: ChunkPayload[]): string {
+  return chunks
+    .map((c, i) => {
+      const where = c.page ? `${c.source}, page ${c.page}` : c.source;
+      return `[${i + 1}] (source: ${where})\n${c.text.trim()}`;
+    })
+    .join("\n\n---\n\n");
+}
+
+export function buildUserMessage(question: string, chunks: ChunkPayload[]): string {
+  return `Context:\n\n${buildContext(chunks)}\n\n===\n\nQuestion: ${question}`;
+}
+
+// ── Step 5: judge ────────────────────────────────────────────────────────────
+
+export const JUDGE_SYSTEM_PROMPT = `You are a strict reviewer of answers produced by a retrieval-augmented assistant.
+You get the user's question, the context chunks the assistant was given, and its answer.
+
+Score the answer from 1 to 10:
+- 9-10: fully answers the question, every claim is supported by the context and cited.
+- 6-8: answers the question with minor gaps; no unsupported claims.
+- 3-5: partly answers, or important parts are missing from the context.
+- 1-2: does not answer, says the information was not found, or contains claims not in the context.
+
+Also report:
+- whatWentWrong: one or two sentences on the main problem (or "nothing" if score >= 9).
+- missingInfo: what information would be needed for a better answer (empty string if none).
+- keywords: 3-6 short search queries (keywords/phrases, not full questions) that would likely find the missing information
+  in the documents. Use different terms and synonyms from the original question.`;
+
+export function buildJudgeMessage(question: string, chunks: ChunkPayload[], answer: string): string {
+  return `${buildUserMessage(question, chunks)}\n\n===\n\nAnswer to review:\n${answer}`;
+}
