@@ -81,7 +81,7 @@ Value** (Redis). Vectors go to **Qdrant Cloud's free cluster**.
 1. **Qdrant Cloud** — create a free cluster at cloud.qdrant.io. Copy its URL (`https://…:6333`) and an API key.
 2. **Index the demo documents into it** from your machine, as tenant `demo`:
    ```bash
-   QDRANT_URL=https://YOUR-CLUSTER:6333 QDRANT_API_KEY=YOUR-QDRANT-KEY DEFAULT_TENANT=demo npm run index -- --fresh
+   QDRANT_URL=https://YOUR-CLUSTER:6333 QDRANT_API_KEY=YOUR-QDRANT-KEY QDRANT_COLLECTION=advance-rag-demo DEFAULT_TENANT=demo npm run index -- --fresh
    ```
 3. **Make an API key** for uploading through the UI:
    ```bash

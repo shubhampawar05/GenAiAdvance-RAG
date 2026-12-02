@@ -3,6 +3,10 @@
 #
 # One free web service runs the API, the UI and both workers in a single process (src/main.ts), so uploads
 # and indexing share the same disk. Vectors live in Qdrant Cloud (free tier); see README → Deploy.
+#
+# Only settings that differ from the code's defaults are listed. Models, rate limits (10 asks/min per key,
+# 20 uploads/hour), demo caps (3/min per IP, 100/day) and MIN_RELEVANCE_SCORE (0.3) use the defaults; add a
+# variable in the Render dashboard to change any of them.
 services:
   - type: web
     name: advance-rag
@@ -30,32 +34,13 @@ services:
           type: keyvalue
           name: advance-rag-redis
           property: connectionString
-      - key: QDRANT_COLLECTION
-        value: advance-rag
+      - key: QDRANT_COLLECTION # must match the collection you indexed into (README → Deploy, step 2)
+        value: advance-rag-demo
       - key: TRUST_PROXY # Render puts one proxy in front of the app; needed for per-IP limits
         value: "1"
-      # ── public demo: anyone can ask about tenant "demo", costs capped ──
-      - key: PUBLIC_DEMO_TENANT
+      - key: PUBLIC_DEMO_TENANT # anyone can ask about this tenant's documents, within the demo caps
         value: demo
-      - key: DEFAULT_TENANT
-        value: demo
-      - key: PUBLIC_ASK_PER_MINUTE_PER_IP
-        value: "3"
-      - key: PUBLIC_ASK_PER_DAY
-        value: "100"
-      - key: RATE_LIMIT_ASK_PER_MINUTE
-        value: "10"
-      - key: RATE_LIMIT_UPLOADS_PER_HOUR
-        value: "20"
-      - key: MIN_RELEVANCE_SCORE
-        value: "0.3"
-      # ── models and capacity (free instance: 512 MB RAM) ──
-      - key: SMALL_MODEL
-        value: gpt-5-nano
-      - key: ANSWER_MODEL
-        value: gpt-5-mini
-      - key: EMBEDDING_MODEL
-        value: text-embedding-3-small
+      # ── capacity for the free instance (512 MB RAM); code defaults are 5 and 2 ──
       - key: WORKER_CONCURRENCY
         value: "2"
       - key: INDEX_WORKER_CONCURRENCY
