@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Answer } from "./Answer";
+import { PipelineGraph } from "./PipelineGraph";
 import { Trace, type TimedEvent } from "./Trace";
 import { UploadDialog } from "./UploadDialog";
 import {
@@ -18,6 +19,7 @@ const SAMPLE_QUESTIONS = [
 interface Turn {
   id: number;
   question: string;
+  askedAt: number; // Date.now() when asked, for the history list
   startedAt: number;
   events: TimedEvent[];
   status: "pending" | "answered" | "rejected" | "error";
@@ -26,16 +28,56 @@ interface Turn {
   durationMs?: number;
 }
 
+const HISTORY_KEY = "advance-rag:history";
+const HISTORY_MAX = 30;
+
+/** Past questions live only in this browser. Pending turns aren't saved: their stream can't be resumed. */
+function loadHistory(): Turn[] {
+  try {
+    const raw = localStorage.getItem(HISTORY_KEY);
+    const list = raw ? (JSON.parse(raw) as Turn[]) : [];
+    return Array.isArray(list) ? list.filter((t) => t && t.status !== "pending") : [];
+  } catch {
+    return [];
+  }
+}
+function saveHistory(turns: Turn[]) {
+  try {
+    const done = turns.filter((t) => t.status !== "pending").slice(-HISTORY_MAX);
+    if (done.length) localStorage.setItem(HISTORY_KEY, JSON.stringify(done));
+    else localStorage.removeItem(HISTORY_KEY);
+  } catch {
+    /* storage full or blocked: history lasts for this page only */
+  }
+}
+
+function timeAgo(ts: number) {
+  const s = Math.round((Date.now() - ts) / 1000);
+  if (s < 60) return "just now";
+  if (s < 3600) return `${Math.floor(s / 60)} min ago`;
+  if (s < 86400) return `${Math.floor(s / 3600)} h ago`;
+  return new Date(ts).toLocaleDateString(undefined, { month: "short", day: "numeric" });
+}
+
+function turnBadge(t: Turn): { tone: "pass" | "fail" | "muted" | "busy"; text: string } {
+  if (t.status === "pending") return { tone: "busy", text: "Answering" };
+  if (t.status === "error") return { tone: "fail", text: "Failed" };
+  const r = t.result!;
+  if (r.status === "rejected") return { tone: "muted", text: "Blocked" };
+  const best = Math.max(...r.attempts.map((a) => a.verdict.score));
+  return { tone: r.passed ? "pass" : "fail", text: `${best}/10` };
+}
+
 export function App() {
   const [me, setMe] = useState<Me | null>(null);
   const [access, setAccess] = useState<"loading" | "ok" | "needs-key" | "offline">("loading");
   const [documents, setDocuments] = useState<DocumentInfo[] | null>(null);
-  const [turns, setTurns] = useState<Turn[]>([]);
+  const [turns, setTurns] = useState<Turn[]>(loadHistory);
   const [selected, setSelected] = useState<number | null>(null);
   const [question, setQuestion] = useState("");
   const [uploadOpen, setUploadOpen] = useState(false);
   const [tab, setTab] = useState<"answers" | "steps">("answers");
-  const nextId = useRef(1);
+  const nextId = useRef(Math.max(0, ...turns.map((t) => t.id)) + 1);
   const endRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLTextAreaElement>(null);
 
@@ -66,6 +108,8 @@ export function App() {
     void loadMe();
   }, [loadMe]);
 
+  useEffect(() => saveHistory(turns), [turns]);
+
   const patch = (id: number, fn: (t: Turn) => Turn) => setTurns((list) => list.map((t) => (t.id === id ? fn(t) : t)));
   const pending = turns.some((t) => t.status === "pending");
 
@@ -74,7 +118,7 @@ export function App() {
     if (!text || pending) return;
     const id = nextId.current++;
     const startedAt = performance.now();
-    setTurns((list) => [...list, { id, question: text, startedAt, events: [], status: "pending" }]);
+    setTurns((list) => [...list, { id, question: text, askedAt: Date.now(), startedAt, events: [], status: "pending" }]);
     setSelected(id);
     setQuestion("");
     requestAnimationFrame(() => endRef.current?.scrollIntoView({ behavior: "smooth", block: "end" }));
@@ -94,45 +138,62 @@ export function App() {
   }
 
   const current = turns.find((t) => t.id === selected) ?? turns[turns.length - 1];
+
+  const pick = (id: number) => {
+    setSelected(id);
+    document.getElementById(`turn-${id}`)?.scrollIntoView({ behavior: "smooth", block: "start" });
+  };
+  const clearHistory = () => {
+    setTurns((list) => list.filter((t) => t.status === "pending"));
+    setSelected(null);
+  };
   const hasDocs = (documents?.length ?? 0) > 0;
 
   return (
     <div className="app">
       <header className="top">
         <div className="brand">
-          <h1>Advance RAG</h1>
-          <p>Answers from your documents, with every retrieval step shown.</p>
+          <svg className="mark" viewBox="0 0 32 32" aria-hidden="true">
+            <rect width="32" height="32" rx="8" />
+            <path d="M8 22 L14 12 L19 18 L24 9" />
+          </svg>
+          <div>
+            <h1>Advance RAG</h1>
+            <p>Answers from your documents, with every step shown</p>
+          </div>
         </div>
-        <nav className="top-links">
-          <a href={REPO_URL} target="_blank" rel="noreferrer">
-            Source on GitHub
-          </a>
-        </nav>
-      </header>
 
-      <section className="kb" aria-label="Knowledge base">
-        <p>
+        <section className="kb" aria-label="Documents searched">
           {documents === null ? (
             <span className="muted">Loading documents…</span>
           ) : hasDocs ? (
-            <>
-              <span className="muted">Answers come from </span>
-              {documents.map((d, i) => (
-                <span key={d.name}>
-                  <span className="doc">{d.name}</span>
-                  <span className="muted"> ({d.chunks.toLocaleString()} passages)</span>
-                  {i < documents.length - 1 ? <span className="muted">, </span> : null}
-                </span>
+            <ul className="doc-chips">
+              {documents.map((d) => (
+                <li key={d.name} className="doc-chip" title={`${d.chunks.toLocaleString()} passages`}>
+                  <svg viewBox="0 0 16 16" aria-hidden="true">
+                    <path d="M4 1.5h5.5L13 5v9.5H4z M9.5 1.5V5H13" />
+                  </svg>
+                  <span className="doc-name">{d.name}</span>
+                  <span className="doc-count">{d.chunks.toLocaleString()}</span>
+                </li>
               ))}
-            </>
+            </ul>
           ) : (
-            <span className="muted">No documents yet.</span>
+            <span className="muted">No documents yet</span>
           )}
-        </p>
-        <button type="button" className="secondary" onClick={() => setUploadOpen(true)}>
-          Add documents
-        </button>
-      </section>
+        </section>
+
+        <div className="top-actions">
+          <button type="button" className="secondary" onClick={() => setUploadOpen(true)}>
+            Add documents
+          </button>
+          <a className="gh" href={REPO_URL} target="_blank" rel="noreferrer" aria-label="Source code on GitHub" title="Source code on GitHub">
+            <svg viewBox="0 0 16 16" aria-hidden="true">
+              <path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0016 8c0-4.42-3.58-8-8-8z" />
+            </svg>
+          </a>
+        </div>
+      </header>
 
       <div className="tabs" role="tablist" aria-label="View">
         <button role="tab" aria-selected={tab === "answers"} onClick={() => setTab("answers")}>
@@ -144,6 +205,42 @@ export function App() {
       </div>
 
       <main className="panes">
+        <nav className="history" aria-label="Question history">
+          <div className="history-head">
+            <h2>History</h2>
+            {turns.length > 0 && (
+              <button type="button" className="link" onClick={clearHistory} disabled={pending}>
+                Clear
+              </button>
+            )}
+          </div>
+          {turns.length === 0 ? (
+            <p className="muted history-empty">Questions you ask are kept here, in this browser only.</p>
+          ) : (
+            <ol>
+              {[...turns].reverse().map((t) => {
+                const b = turnBadge(t);
+                return (
+                  <li key={t.id}>
+                    <button
+                      type="button"
+                      className="history-item"
+                      aria-current={t.id === current?.id ? "true" : undefined}
+                      onClick={() => pick(t.id)}
+                    >
+                      <span className="h-q">{t.question}</span>
+                      <span className="h-meta">
+                        <span className={`h-badge ${b.tone}`}>{b.text}</span>
+                        <span>{timeAgo(t.askedAt)}</span>
+                      </span>
+                    </button>
+                  </li>
+                );
+              })}
+            </ol>
+          )}
+        </nav>
+
         <section className={`chat${tab === "answers" ? " show" : ""}`} aria-label="Answers">
           <div className="thread">
             {turns.length === 0 && (
@@ -155,19 +252,19 @@ export function App() {
               />
             )}
             {turns.map((t) => (
-              <article key={t.id} className={`turn${t.id === current?.id ? " selected" : ""}`}>
+              <article key={t.id} id={`turn-${t.id}`} className={`turn${t.id === current?.id ? " selected" : ""}`}>
                 <h2 className="q">{t.question}</h2>
                 <TurnBody turn={t} />
                 <button
                   type="button"
-                  className="link steps-link"
+                  className="steps-link"
                   onClick={() => {
                     setSelected(t.id);
                     setTab("steps");
                   }}
                   aria-pressed={t.id === current?.id}
                 >
-                  {t.id === current?.id ? "Showing steps" : "Show steps"}
+                  {t.id === current?.id ? "Steps shown" : "Show steps"}
                 </button>
               </article>
             ))}
@@ -187,7 +284,7 @@ export function App() {
             <textarea
               id="question"
               ref={inputRef}
-              rows={2}
+              rows={1}
               placeholder={hasDocs ? "Ask about the documents" : "Add a document first"}
               value={question}
               maxLength={500}
@@ -200,21 +297,40 @@ export function App() {
               }}
               disabled={access !== "ok"}
             />
-            <button type="submit" className="primary" disabled={!question.trim() || pending || access !== "ok"}>
-              {pending ? "Answering…" : "Ask"}
-            </button>
+            <div className="composer-foot">
+              <span className="hint">
+                {question.length > 400 ? `${500 - question.length} characters left` : "Enter to ask, Shift+Enter for a new line"}
+              </span>
+              <button type="submit" className="primary send" disabled={!question.trim() || pending || access !== "ok"}>
+                {pending ? "Answering…" : "Ask"}
+              </button>
+            </div>
           </form>
         </section>
 
         <aside className={`steps${tab === "steps" ? " show" : ""}`} aria-label="Steps for the selected answer">
-          <h2 className="steps-title">{current ? <>Steps for “{current.question}”</> : "Steps"}</h2>
-          <Trace events={current?.events ?? []} pending={current?.status === "pending"} />
-          {!current && (
-            <p className="steps-intro">
-              A question goes through six stages: a safety and relevance check, rewriting into several searches,
-              search with rank fusion, a drafted answer, a self-grade with retries when it scores under 6, and a final
-              check for sensitive data.
-            </p>
+          <header className="steps-head">
+            <h2>How the answer was found</h2>
+            {current && <p className="steps-q">{current.question}</p>}
+          </header>
+          <PipelineGraph events={current?.events ?? []} pending={current?.status === "pending"} />
+          {current ? (
+            <Trace events={current.events} pending={current.status === "pending"} />
+          ) : (
+            <dl className="stage-guide">
+              <dt>Guard</dt>
+              <dd>Masks personal details and checks the question is about the documents.</dd>
+              <dt>Rewrite</dt>
+              <dd>Turns one question into several searches: a rewrite, a broader question, sub-questions and a guessed answer.</dd>
+              <dt>Search</dt>
+              <dd>Runs every search and merges the results by how often each passage comes up.</dd>
+              <dt>Answer</dt>
+              <dd>Drafts an answer that cites the passages it used.</dd>
+              <dt>Judge</dt>
+              <dd>Grades the draft out of 10. Under 6, it searches again with new terms.</dd>
+              <dt>Output</dt>
+              <dd>Hides any sensitive values before the answer is shown.</dd>
+            </dl>
           )}
         </aside>
       </main>
@@ -232,24 +348,54 @@ export function App() {
 
 function TurnBody({ turn: t }: { turn: Turn }) {
   if (t.status === "pending") {
-    return <p className="working">Working through the steps…</p>;
+    return (
+      <div className="working" role="status">
+        <span className="working-dot" aria-hidden="true" />
+        {liveStage(t.events)}
+      </div>
+    );
   }
   if (t.status === "error") return <p className="notice error">{t.error}</p>;
   const r = t.result!;
   if (r.status === "rejected") return <p className="notice">{r.message}</p>;
   const best = Math.max(...r.attempts.map((a) => a.verdict.score));
-  const secs = t.durationMs ? `${(t.durationMs / 1000).toFixed(1)} s` : "";
+  const secs = t.durationMs ? `${(t.durationMs / 1000).toFixed(1)}s` : null;
   return (
     <>
       <Answer text={r.answer} sources={r.sources} />
-      <p className={`meta${r.passed ? "" : " low"}`}>
-        {r.passed
-          ? `Graded ${best}/10${r.attempts.length > 1 ? ` after ${r.attempts.length} attempts` : ""}, ${secs}.`
-          : `Low confidence: best of ${r.attempts.length} attempts graded ${best}/10. Check the sources.`}
-        {r.cached ? " Replayed from cache." : ""}
-      </p>
+      <ul className="meta" aria-label="About this answer">
+        <li className={`score ${r.passed ? "pass" : "fail"}`} title="The judge's grade for this answer">
+          {best}/10
+        </li>
+        {!r.passed && <li className="low">Low confidence, check the sources</li>}
+        {r.attempts.length > 1 && <li>{r.attempts.length} attempts</li>}
+        {secs && <li>{secs}</li>}
+        {r.cached && <li>From cache</li>}
+      </ul>
     </>
   );
+}
+
+function liveStage(events: TimedEvent[]): string {
+  const last = events[events.length - 1]?.event;
+  switch (last?.type) {
+    case undefined:
+    case "cache_hit":
+      return "Checking the question…";
+    case "input_guard":
+      return "Rewriting it into searches…";
+    case "translated":
+    case "retrying":
+      return "Searching the documents…";
+    case "retrieved":
+      return "Drafting an answer…";
+    case "answered":
+      return "Grading the draft…";
+    case "judged":
+      return last.attempt.verdict.score >= 6 ? "Checking for sensitive data…" : "Searching again…";
+    default:
+      return "Finishing…";
+  }
 }
 
 function Empty({
@@ -289,7 +435,7 @@ function Empty({
   return (
     <div className="empty">
       <h2>Ask the documents</h2>
-      <p>Every answer cites the passages it used. Try one of these, then open the steps to see how it was found.</p>
+      <p>Every answer cites the passages it used. Try one of these and watch each step on the right as it runs.</p>
       <ul className="samples">
         {SAMPLE_QUESTIONS.map((q) => (
           <li key={q}>
