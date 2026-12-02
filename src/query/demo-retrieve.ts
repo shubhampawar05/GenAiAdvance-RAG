@@ -3,6 +3,7 @@
  *   npm run retrieve -- "why does let throw error before declaring but var dont"
  *   npm run retrieve -- --no-translate "..."     (plain single-query search, to compare)
  */
+import { config } from "../config.js";
 import { translateQuery, toSearchTexts, type SearchText } from "./translate.js";
 import { retrieve } from "./retrieve.js";
 
@@ -18,7 +19,7 @@ const searchTexts: SearchText[] = noTranslate
 console.log(`\nSearching with ${searchTexts.length} text(s):`);
 searchTexts.forEach((s) => console.log(`  [${s.kind}] ${s.text.slice(0, 90).replace(/\s+/g, " ")}${s.text.length > 90 ? "…" : ""}`));
 
-const result = await retrieve(searchTexts);
+const result = await retrieve(searchTexts, config.defaultTenant);
 console.log(`\n${result.candidates} candidates → ${result.unique} unique chunks → top ${result.top.length}:\n`);
 
 result.top.forEach((r, i) => {

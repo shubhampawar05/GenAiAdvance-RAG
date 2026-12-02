@@ -13,6 +13,8 @@ export const ASK_QUEUE = "rag-ask";
 
 export interface AskJobData {
   question: string;
+  tenant: string; // whose documents to search
+  ownerKeyId: string; // API key that created the job; only it may read the result
 }
 
 /** Each progress update the worker sends is one AskEvent, tagged with a sequence number for ordering. */

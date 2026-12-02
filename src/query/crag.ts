@@ -36,6 +36,7 @@ export interface CragResult {
 
 export async function correctiveRag(
   question: string,
+  tenant: string,
   settings: LoopSettings = DEFAULT_LOOP,
   onEvent: (e: CragEvent) => void = () => {},
 ): Promise<CragResult> {
@@ -49,7 +50,7 @@ export async function correctiveRag(
   while (true) {
     const n = attempts.length + 1;
 
-    const retrieval = await retrieve(searchTexts);
+    const retrieval = await retrieve(searchTexts, tenant);
     const sources = retrieval.top.map((r) => r.item);
     onEvent({ type: "retrieved", attempt: n, searchTexts: searchTexts.length, unique: retrieval.unique });
 

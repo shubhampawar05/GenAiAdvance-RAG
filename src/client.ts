@@ -2,18 +2,31 @@
  * A tiny streaming client to try the API:
  *   npm run client -- "why does let throw error before declaring but var dont"
  */
+import "dotenv/config";
+
+const API_KEY = process.env.API_KEY;
+if (!API_KEY) {
+  console.error("Set API_KEY (one of the keys in API_KEYS) in .env or the environment");
+  process.exit(1);
+}
+const AUTH = { authorization: `Bearer ${API_KEY}` };
 const BASE = process.env.API_URL ?? "http://localhost:3000";
 const question = process.argv.slice(2).join(" ") || "why does let throw error before declaring but var dont";
 
 const res = await fetch(`${BASE}/ask`, {
   method: "POST",
-  headers: { "content-type": "application/json" },
+  headers: { "content-type": "application/json", ...AUTH },
   body: JSON.stringify({ question }),
 });
-const { jobId } = (await res.json()) as { jobId: string };
+const body = (await res.json()) as { jobId?: string; error?: string };
+if (!res.ok || !body.jobId) {
+  console.error(`❌ request rejected (${res.status}): ${body.error}`);
+  process.exit(1);
+}
+const { jobId } = body;
 console.log(`❓ ${question}\n📨 queued as job ${jobId}, streaming…\n`);
 
-const stream = await fetch(`${BASE}/ask/${jobId}/stream`);
+const stream = await fetch(`${BASE}/ask/${jobId}/stream`, { headers: AUTH });
 const decoder = new TextDecoder();
 let buffer = "";
 

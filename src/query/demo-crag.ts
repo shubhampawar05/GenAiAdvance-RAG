@@ -3,6 +3,7 @@
  *   npm run crag -- "why does let throw error before declaring but var dont"
  *   npm run crag -- "how do I configure kubernetes ingress"   (not in docs → watch it retry)
  */
+import { config } from "../config.js";
 import { correctiveRag, type CragEvent } from "./crag.js";
 
 const question = process.argv.slice(2).join(" ") || "why does let throw error before declaring but var dont";
@@ -29,7 +30,7 @@ function log(e: CragEvent) {
   }
 }
 
-const r = await correctiveRag(question, undefined, log);
+const r = await correctiveRag(question, config.defaultTenant, undefined, log);
 
 console.log(`\n${r.passed ? "✅" : "⚠️  Best effort (no attempt passed)"} — using attempt ${r.best.attempt} (score ${r.best.verdict.score}/10)\n`);
 console.log(r.answer + "\n");

@@ -15,13 +15,13 @@ export interface PipelineResult {
   timings: { translateMs: number; retrieveMs: number; generateMs: number };
 }
 
-export async function runPipeline(question: string): Promise<PipelineResult> {
+export async function runPipeline(question: string, tenant: string): Promise<PipelineResult> {
   let t = Date.now();
   const translated = await translateQuery(question);
   const translateMs = Date.now() - t;
 
   t = Date.now();
-  const retrieval = await retrieve(toSearchTexts(translated));
+  const retrieval = await retrieve(toSearchTexts(translated), tenant);
   const retrieveMs = Date.now() - t;
   const sources = retrieval.top.map((r) => r.item);
 

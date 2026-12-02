@@ -10,7 +10,7 @@
  */
 import { config } from "../config.js";
 import { embed } from "../lib/openai.js";
-import { qdrant, type ChunkPayload } from "../lib/qdrant.js";
+import { qdrant, tenantFilter, type ChunkPayload } from "../lib/qdrant.js";
 import { reciprocalRankFusion, type FusedItem } from "./rrf.js";
 import type { SearchText } from "./translate.js";
 
@@ -27,6 +27,7 @@ export interface RetrievalResult {
 
 export async function retrieve(
   searchTexts: SearchText[],
+  tenant: string, // only this tenant's chunks are searched
   { perQueryLimit = 15, topK = 5 }: RetrieveOptions = {},
 ): Promise<RetrievalResult> {
   // 1. Embed every search text in ONE API call
@@ -34,7 +35,7 @@ export async function retrieve(
 
   // 2. Run all vector searches in ONE Qdrant request
   const responses = await qdrant.queryBatch(config.collection, {
-    searches: vectors.map((vector) => ({ query: vector, limit: perQueryLimit, with_payload: true })),
+    searches: vectors.map((vector) => ({ query: vector, filter: tenantFilter(tenant), limit: perQueryLimit, with_payload: true })),
   });
 
   // 3. Turn each response into a named ranked list

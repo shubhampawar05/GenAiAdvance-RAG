@@ -30,12 +30,16 @@ export type AskResult =
       redacted: Finding[];
     };
 
-export async function askGuarded(question: string, onEvent: (e: AskEvent) => void = () => {}): Promise<AskResult> {
+export async function askGuarded(
+  question: string,
+  tenant: string,
+  onEvent: (e: AskEvent) => void = () => {},
+): Promise<AskResult> {
   const input = await inputGuard(question);
   onEvent({ type: "input_guard", allowed: input.allowed, piiMasked: input.allowed ? input.piiMasked.length : 0 });
   if (!input.allowed) return { status: "rejected", reason: input.reason, message: input.message };
 
-  const rag = await correctiveRag(input.question, undefined, onEvent);
+  const rag = await correctiveRag(input.question, tenant, undefined, onEvent);
 
   const output = outputGuard(rag.answer);
   onEvent({ type: "output_guard", redacted: output.redacted.length });

@@ -3,13 +3,31 @@
  *
  * Run as many of these as you like (`npm run worker` in several terminals, or on several machines). BullMQ
  * hands each job to exactly one worker. The API stays fast because it only enqueues work.
+ *
+ * One process runs two workers:
+ *   - ask worker:   questions → guarded CRAG pipeline
+ *   - index worker: uploaded files → load → chunk → embed → store (needs the API's uploads/ folder)
  */
+import { rm } from "node:fs/promises";
 import { UnrecoverableError, Worker } from "bullmq";
 import { createRedis } from "./queue/connection.js";
 import { ASK_QUEUE, type AskJobData, type AskResult, type ProgressPayload } from "./queue/ask-queue.js";
+import { INDEX_QUEUE, type IndexJobData, type IndexFileResult } from "./queue/index-queue.js";
 import { askGuarded } from "./query/ask-guarded.js";
+import { indexFile } from "./indexing/indexer.js";
 
 const CONCURRENCY = Number(process.env.WORKER_CONCURRENCY ?? 5);
+const INDEX_CONCURRENCY = Number(process.env.INDEX_WORKER_CONCURRENCY ?? 2);
+
+/**
+ * 429 (rate limit) and 5xx are temporary, so let BullMQ retry them. Other 4xx (bad key, bad request) will
+ * never succeed, so fail immediately instead of wasting retries.
+ */
+function classifyError(err: unknown): Error {
+  const status = (err as { status?: number }).status;
+  if (status && status >= 400 && status < 500 && status !== 429) return new UnrecoverableError((err as Error).message);
+  return err as Error;
+}
 
 const worker = new Worker<AskJobData, AskResult>(
   ASK_QUEUE,
@@ -21,15 +39,9 @@ const worker = new Worker<AskJobData, AskResult>(
       job.updateProgress({ seq: seq++, event } satisfies ProgressPayload).catch(() => {});
     };
     try {
-      return await askGuarded(job.data.question, publish);
+      return await askGuarded(job.data.question, job.data.tenant, publish);
     } catch (err) {
-      // 429 (rate limit) and 5xx are temporary, so let BullMQ retry them. Other 4xx (bad key, bad request) will
-      // never succeed, so fail immediately instead of wasting retries.
-      const status = (err as { status?: number }).status;
-      if (status && status >= 400 && status < 500 && status !== 429) {
-        throw new UnrecoverableError((err as Error).message);
-      }
-      throw err;
+      throw classifyError(err);
     }
   },
   {
@@ -45,11 +57,36 @@ worker.on("active", (job) => console.log(`▶️  job ${job.id}: ${job.data.ques
 worker.on("completed", (job, r) => console.log(`✅ job ${job.id}: ${r.status}${r.status === "answered" ? ` (passed=${r.passed})` : ""}`));
 worker.on("failed", (job, err) => console.error(`❌ job ${job?.id} (attempt ${job?.attemptsMade}): ${err.message}`));
 
-// Graceful shutdown: finish running jobs before exiting, so no question is lost mid-way.
+const indexWorker = new Worker<IndexJobData, IndexFileResult>(
+  INDEX_QUEUE,
+  async (job) => {
+    const { filePath, originalName, tenant } = job.data;
+    try {
+      const result = await indexFile(filePath, tenant, originalName);
+      await rm(filePath, { force: true }); // indexed; the upload is no longer needed
+      return result;
+    } catch (rawErr) {
+      const missing = (rawErr as NodeJS.ErrnoException).code === "ENOENT";
+      const err = missing ? new UnrecoverableError(`Upload not found at ${filePath}`) : classifyError(rawErr);
+      // Clean up the upload once no retry is coming, so uploads/ doesn't fill up with failed files.
+      const lastAttempt = job.attemptsMade + 1 >= (job.opts.attempts ?? 1);
+      if (err instanceof UnrecoverableError || lastAttempt) await rm(filePath, { force: true });
+      throw err;
+    }
+  },
+  { connection: createRedis(), concurrency: INDEX_CONCURRENCY },
+);
+
+indexWorker.on("ready", () => console.log(`👷 Index worker ready (concurrency ${INDEX_CONCURRENCY}) on queue "${INDEX_QUEUE}"`));
+indexWorker.on("active", (job) => console.log(`📥 index job ${job.id}: ${job.data.originalName} (tenant ${job.data.tenant})`));
+indexWorker.on("completed", (job, r) => console.log(`✅ index job ${job.id}: ${r.source} → ${r.chunks} chunks (${r.pages} pages)`));
+indexWorker.on("failed", (job, err) => console.error(`❌ index job ${job?.id} (attempt ${job?.attemptsMade}): ${err.message}`));
+
+// Graceful shutdown: finish running jobs before exiting, so no question or file is lost mid-way.
 for (const sig of ["SIGINT", "SIGTERM"] as const) {
   process.on(sig, async () => {
-    console.log("Shutting down worker…");
-    await worker.close();
+    console.log("Shutting down workers…");
+    await Promise.all([worker.close(), indexWorker.close()]);
     process.exit(0);
   });
 }
