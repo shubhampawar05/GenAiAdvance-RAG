@@ -9,7 +9,7 @@ import path from "node:path";
 const BASE = process.env.API_URL ?? "http://localhost:3000";
 const API_KEY = process.env.API_KEY;
 if (!API_KEY) {
-  console.error("Set API_KEY (an admin key from API_KEYS) in .env or the environment");
+  console.error("Set API_KEY (one of the keys in API_KEYS) in .env or the environment");
   process.exit(1);
 }
 const AUTH = { authorization: `Bearer ${API_KEY}` };

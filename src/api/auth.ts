@@ -1,12 +1,14 @@
 /**
  * API-key auth + per-key rate limits for the HTTP API.
  *
- * Keys come from the API_KEYS env var: comma-separated `key:tenant:role` entries, e.g.
- *   API_KEYS=k_9f3…:acme:admin,k_77a…:acme:reader,k_c01…:globex:admin
+ * Keys come from the API_KEYS env var: comma-separated `key:tenant` entries, e.g.
+ *   API_KEYS=k_9f3…:acme,k_c01…:globex
  *
  *   key    — the secret the client sends as `Authorization: Bearer <key>` (min 24 chars)
  *   tenant — whose documents this key can search/upload (letters, digits, - and _)
- *   role   — "admin" can ask + upload, "reader" can only ask
+ *
+ * Two kinds of caller: a key holder can ask + upload for its tenant; an anonymous public-demo visitor (no key)
+ * can only ask. An old-style `key:tenant:admin` entry is still accepted.
  *
  * Only a SHA-256 hash of each key is kept in memory. Lookups go by hash, so the raw key is never compared
  * character by character (no timing leak) and never logged — logs use `keyId`, a short prefix of the hash.
@@ -15,13 +17,10 @@ import { createHash } from "node:crypto";
 import type { NextFunction, Request, Response } from "express";
 import type { Redis } from "ioredis";
 
-export type Role = "admin" | "reader";
-
 export interface Caller {
   keyId: string; // safe-to-log id of the API key ("public" for anonymous demo visitors)
   tenant: string;
-  role: Role;
-  isPublic: boolean; // anonymous demo visitor (no key)
+  isPublic: boolean; // anonymous demo visitor (no key): may ask, may not upload
 }
 
 /** Owner id shared by all anonymous demo visitors. Their jobs stay private only through unguessable UUIDs. */
@@ -38,15 +37,19 @@ export function hashKey(key: string): string {
 export function parseApiKeys(raw: string | undefined): Map<string, Caller> {
   const keys = new Map<string, Caller>();
   for (const entry of (raw ?? "").split(",").map((e) => e.trim()).filter(Boolean)) {
-    const [key, tenant, role, ...rest] = entry.split(":");
+    const [key, tenant, legacyRole, ...rest] = entry.split(":");
     const where = `API_KEYS entry #${keys.size + 1}`;
-    if (rest.length || !key || !tenant || !role) throw new Error(`${where}: expected key:tenant:role`);
+    if (rest.length || !key || !tenant) throw new Error(`${where}: expected key:tenant`);
+    // Old format had a role. "admin" means the same as no role now; anything else (e.g. "reader") would silently
+    // gain upload rights, so refuse it instead.
+    if (legacyRole !== undefined && legacyRole !== "admin") {
+      throw new Error(`${where}: roles were removed — every key can upload. Use key:tenant (drop ":${legacyRole}")`);
+    }
     if (key.length < MIN_KEY_LENGTH) throw new Error(`${where}: key must be at least ${MIN_KEY_LENGTH} characters`);
     if (!TENANT_PATTERN.test(tenant)) throw new Error(`${where}: tenant may only contain letters, digits, - and _`);
-    if (role !== "admin" && role !== "reader") throw new Error(`${where}: role must be "admin" or "reader"`);
     const hash = hashKey(key);
     if (keys.has(hash)) throw new Error(`${where}: duplicate key`);
-    keys.set(hash, { keyId: hash.slice(0, 12), tenant, role, isPublic: false });
+    keys.set(hash, { keyId: hash.slice(0, 12), tenant, isPublic: false });
   }
   return keys;
 }
@@ -77,27 +80,17 @@ export function requireApiKey(keys: Map<string, Caller>) {
 
 /**
  * Like requireApiKey, but a request WITHOUT a key is let in as an anonymous reader of `publicTenant` (the demo).
- * A request with a WRONG key is still rejected, so typos don't silently downgrade an admin to a visitor.
+ * A request with a WRONG key is still rejected, so a typo doesn't silently turn a key holder into a visitor.
  * With no publicTenant configured this behaves exactly like requireApiKey.
  */
 export function identify(keys: Map<string, Caller>, publicTenant: string | undefined) {
   const strict = requireApiKey(keys);
   return (req: Request, res: Response, next: NextFunction) => {
     if (publicTenant && !extractKey(req)) {
-      res.locals.caller = { keyId: PUBLIC_KEY_ID, tenant: publicTenant, role: "reader", isPublic: true } satisfies Caller;
+      res.locals.caller = { keyId: PUBLIC_KEY_ID, tenant: publicTenant, isPublic: true } satisfies Caller;
       return next();
     }
     strict(req, res, next);
-  };
-}
-
-export function requireRole(role: Role) {
-  return (_req: Request, res: Response, next: NextFunction) => {
-    if (caller(res).role !== role) {
-      res.status(403).json({ error: `This API key can't do that (needs role "${role}")` });
-      return;
-    }
-    next();
   };
 }
 

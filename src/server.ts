@@ -6,7 +6,7 @@
  *   GET  /ask/:jobId          JSON status/result (for clients that prefer polling)
  *   POST /index               multipart field "file" (.pdf/.md/.txt, ≤25 MB) → 202 { jobId }   queue it for indexing
  *   GET  /index/:jobId        JSON status/result of an indexing job
- *   GET  /me                  who am I: tenant, role, public or not (the UI uses it)
+ *   GET  /me                  who am I: tenant, public or not, can upload (the UI uses it)
  *   GET  /documents           the tenant's indexed files and their chunk counts
  *   GET  /                    the web UI (built into web/dist by `npm run build`)
  *   GET  /health              (no auth)
@@ -21,7 +21,7 @@ import path from "node:path";
 import express, { type NextFunction, type Request, type Response } from "express";
 import multer from "multer";
 import type { Job, Queue } from "bullmq";
-import { caller, identify, parseApiKeys, rateLimit, requireApiKey, requireRole, type Caller } from "./api/auth.js";
+import { caller, identify, parseApiKeys, rateLimit, requireApiKey, type Caller } from "./api/auth.js";
 import { config } from "./config.js";
 import { qdrant, tenantFilter } from "./lib/qdrant.js";
 import { createRedis } from "./queue/connection.js";
@@ -87,8 +87,8 @@ async function askLimits(req: Request, res: Response, next: NextFunction) {
 }
 
 app.get("/me", who, (_req, res) => {
-  const { tenant, role, isPublic } = caller(res);
-  res.json({ tenant, role, isPublic, canUpload: role === "admin" });
+  const { tenant, isPublic } = caller(res);
+  res.json({ tenant, isPublic, canUpload: !isPublic });
 });
 
 app.get("/documents", who, async (_req, res) => {
@@ -214,8 +214,8 @@ const upload = multer({
 
 class UploadError extends Error {}
 
-// Auth, role and rate limit run BEFORE multer, so rejected callers never get a file written to disk.
-app.post("/index", auth, requireRole("admin"), rateLimit(redis, "upload", UPLOADS_PER_HOUR, 3600), upload.single("file"), async (req, res) => {
+// Auth (a key is required: public visitors can't upload) and rate limit run BEFORE multer, so rejected callers never get a file written to disk.
+app.post("/index", auth, rateLimit(redis, "upload", UPLOADS_PER_HOUR, 3600), upload.single("file"), async (req, res) => {
   if (!req.file) {
     res.status(400).json({ error: 'Send a multipart/form-data request with the file in the field "file"' });
     return;

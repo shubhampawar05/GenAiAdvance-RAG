@@ -22,7 +22,7 @@ services:
         sync: false
       - key: QDRANT_API_KEY
         sync: false
-      - key: API_KEYS # <your-admin-key>:demo:admin
+      - key: API_KEYS # <your-api-key>:demo
         sync: false
       # ── wiring ──
       - key: REDIS_URL

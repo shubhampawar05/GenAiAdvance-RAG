@@ -41,11 +41,11 @@ browser ──HTTP──► Express API ──► Redis (BullMQ queues, rate lim
 ```
 
 - **API never does AI work**: it authenticates, rate-limits and enqueues; workers do the work. Scale by adding workers.
-- **Multi-tenant**: API keys map to a tenant (`key:tenant:role`); every search and delete is filtered by tenant.
+- **Multi-tenant**: API keys map to a tenant (`key:tenant`); every search and delete is filtered by tenant.
 - **Uploads** (PDF/Markdown/text) are indexed by a background worker; re-uploading a file replaces it safely
   (new version written before the old one is deleted).
 - **Answer cache**: repeated questions replay the stored run (0 model calls); invalidated when documents change.
-- **Public demo mode**: visitors can ask without a key, capped per IP and per day; uploading needs an admin key.
+- **Public demo mode**: visitors can ask without a key, capped per IP and per day; uploading needs a key.
 
 ## Run locally
 
@@ -83,12 +83,12 @@ Value** (Redis). Vectors go to **Qdrant Cloud's free cluster**.
    ```bash
    QDRANT_URL=https://YOUR-CLUSTER:6333 QDRANT_API_KEY=YOUR-QDRANT-KEY DEFAULT_TENANT=demo npm run index -- --fresh
    ```
-3. **Make an admin key** for uploading through the UI:
+3. **Make an API key** for uploading through the UI:
    ```bash
    node -e "console.log('k_' + require('crypto').randomBytes(24).toString('hex'))"
    ```
 4. **Push this repo to GitHub**, then in Render: **New → Blueprint →** pick the repo. Render reads `render.yaml`
-   and asks for: `OPENAI_API_KEY`, `QDRANT_URL`, `QDRANT_API_KEY`, and `API_KEYS` = `YOUR-ADMIN-KEY:demo:admin`.
+   and asks for: `OPENAI_API_KEY`, `QDRANT_URL`, `QDRANT_API_KEY`, and `API_KEYS` = `YOUR-API-KEY:demo`.
 5. **Set a monthly budget** in the OpenAI dashboard (Settings → Limits). The demo is capped at 100 public
    questions/day, and cached questions are free, but a hard budget is the real safety net.
 

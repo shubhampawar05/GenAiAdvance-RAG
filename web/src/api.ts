@@ -50,7 +50,6 @@ export type AskResult =
 
 export interface Me {
   tenant: string;
-  role: "admin" | "reader";
   isPublic: boolean;
   canUpload: boolean;
 }
@@ -61,7 +60,7 @@ export interface DocumentInfo {
 
 const KEY_STORAGE = "advance-rag:api-key";
 
-/** The admin key lives only in this browser (localStorage); visitors without one use the public demo. */
+/** The API key lives only in this browser (localStorage); visitors without one use the public demo. */
 export function getStoredKey(): string | null {
   try {
     return localStorage.getItem(KEY_STORAGE);

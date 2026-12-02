@@ -11,7 +11,7 @@ interface Item {
 }
 
 /**
- * Add documents. Needs an admin key, which is checked against the API and then kept in this browser only.
+ * Add documents. Needs an API key, which is checked against the API and then kept in this browser only.
  * Each file is uploaded, then polled until the background worker has indexed it.
  */
 export function UploadDialog({
@@ -52,7 +52,7 @@ export function UploadDialog({
       const who = await getMe();
       if (!who.canUpload) {
         setStoredKey(previous);
-        setKeyError("That key can ask questions but can't add documents. Use an admin key.");
+        setKeyError("That key can't add documents.");
         return;
       }
       setKey("");
@@ -118,8 +118,8 @@ export function UploadDialog({
 
       {!canUpload ? (
         <form onSubmit={saveKey} className="key-form">
-          <p>Adding documents needs an admin key. It stays in this browser and is sent only to this site.</p>
-          <label htmlFor="admin-key">Admin key</label>
+          <p>Adding documents needs an API key. It stays in this browser and is sent only to this site.</p>
+          <label htmlFor="admin-key">API key</label>
           <input
             id="admin-key"
             type="password"
@@ -174,7 +174,7 @@ export function UploadDialog({
             </ul>
           )}
           <p className="signed-in muted">
-            Signed in as admin for “{me?.tenant}”.{" "}
+            Signed in for “{me?.tenant}”.{" "}
             <button type="button" className="link" onClick={signOut}>
               Forget key
             </button>
