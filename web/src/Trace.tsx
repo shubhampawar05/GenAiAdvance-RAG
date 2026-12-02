@@ -153,13 +153,6 @@ export function Trace({ events, pending }: { events: TimedEvent[]; pending: bool
 
   return (
     <div className="trace">
-      <div className="lane-legend" style={{ width }} aria-hidden="true">
-        {LANES.map((name, i) => (
-          <span key={name} style={{ left: laneX(i) }} title={name}>
-            {name}
-          </span>
-        ))}
-      </div>
       {cached && <p className="cache-note">Same question asked before: this run is replayed from cache, at no cost.</p>}
       {rows.length === 0 && !pending && <p className="muted trace-empty">Each step of the next answer will appear here.</p>}
       <ol className="trace-rows" style={{ ["--lanes-w" as string]: `${width}px` }}>
