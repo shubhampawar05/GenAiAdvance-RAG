@@ -6,6 +6,9 @@
  *   GET  /ask/:jobId          JSON status/result (for clients that prefer polling)
  *   POST /index               multipart field "file" (.pdf/.md/.txt, ≤25 MB) → 202 { jobId }   queue it for indexing
  *   GET  /index/:jobId        JSON status/result of an indexing job
+ *   GET  /me                  who am I: tenant, role, public or not (the UI uses it)
+ *   GET  /documents           the tenant's indexed files and their chunk counts
+ *   GET  /                    the web UI (built into web/dist by `npm run build`)
  *   GET  /health              (no auth)
  *
  * Every other route needs `Authorization: Bearer <api key>` (see src/api/auth.ts and API_KEYS in .env).
@@ -13,12 +16,14 @@
  * created. Job ids are random UUIDs, and someone else's job id returns 404, same as a missing one.
  */
 import { randomUUID } from "node:crypto";
-import { mkdirSync } from "node:fs";
+import { existsSync, mkdirSync } from "node:fs";
 import path from "node:path";
 import express, { type NextFunction, type Request, type Response } from "express";
 import multer from "multer";
 import type { Job, Queue } from "bullmq";
-import { caller, parseApiKeys, rateLimit, requireApiKey, requireRole, type Caller } from "./api/auth.js";
+import { caller, identify, parseApiKeys, rateLimit, requireApiKey, requireRole, type Caller } from "./api/auth.js";
+import { config } from "./config.js";
+import { qdrant, tenantFilter } from "./lib/qdrant.js";
 import { createRedis } from "./queue/connection.js";
 import {
   createAskQueue, createAskQueueEvents, parseMaybeJson, type AskResult, type ProgressPayload,
@@ -32,12 +37,24 @@ if (API_KEYS.size === 0) throw new Error("No API keys configured. Set API_KEYS i
 const ASK_PER_MINUTE = Number(process.env.RATE_LIMIT_ASK_PER_MINUTE ?? 10);
 const UPLOADS_PER_HOUR = Number(process.env.RATE_LIMIT_UPLOADS_PER_HOUR ?? 20);
 
+/**
+ * Public demo: when PUBLIC_DEMO_TENANT is set, visitors WITHOUT a key can ask questions about that tenant's
+ * documents (read-only). Their cost is capped twice: per IP per minute, and a shared cap per day for everyone.
+ */
+const PUBLIC_DEMO_TENANT = process.env.PUBLIC_DEMO_TENANT || undefined;
+const PUBLIC_ASK_PER_MINUTE_PER_IP = Number(process.env.PUBLIC_ASK_PER_MINUTE_PER_IP ?? 3);
+const PUBLIC_ASK_PER_DAY = Number(process.env.PUBLIC_ASK_PER_DAY ?? 100);
+const WEB_DIST = path.resolve("web/dist");
+
 const redis = createRedis(); // rate-limit counters
 const queue = createAskQueue();
 const queueEvents = createAskQueueEvents(); // ONE shared listener for all SSE clients
 queueEvents.setMaxListeners(1000);
 
 const app = express();
+// Behind a proxy (Render, Fly, nginx) req.ip is the proxy's address unless we trust exactly that many hops.
+// Needed for the per-IP demo limit; 0 locally so a client can't fake its IP with X-Forwarded-For.
+app.set("trust proxy", Number(process.env.TRUST_PROXY ?? 0));
 app.use(express.json({ limit: "20kb" }));
 
 app.get("/health", async (_req, res) => {
@@ -49,7 +66,45 @@ app.get("/health", async (_req, res) => {
   }
 });
 
-const auth = requireApiKey(API_KEYS);
+const auth = requireApiKey(API_KEYS); // key required (uploads)
+const who = identify(API_KEYS, PUBLIC_DEMO_TENANT); // key, or anonymous demo visitor (asking)
+
+const keyAskLimit = rateLimit(redis, "ask", ASK_PER_MINUTE, 60);
+const ipAskLimit = rateLimit(redis, "ask-public-ip", PUBLIC_ASK_PER_MINUTE_PER_IP, 60, (req) => req.ip ?? "unknown");
+const dailyAskLimit = rateLimit(
+  redis, "ask-public-day", PUBLIC_ASK_PER_DAY, 24 * 3600, () => "all",
+  "The public demo has used today's question budget. Please try again tomorrow.",
+);
+
+/** Key holders get their per-key limit; anonymous visitors get the per-IP limit AND the shared daily cap. */
+async function askLimits(req: Request, res: Response, next: NextFunction) {
+  if (!caller(res).isPublic) return keyAskLimit(req, res, next);
+  let passedIp = false;
+  await ipAskLimit(req, res, () => {
+    passedIp = true;
+  });
+  if (passedIp) await dailyAskLimit(req, res, next);
+}
+
+app.get("/me", who, (_req, res) => {
+  const { tenant, role, isPublic } = caller(res);
+  res.json({ tenant, role, isPublic, canUpload: role === "admin" });
+});
+
+app.get("/documents", who, async (_req, res) => {
+  const { exists } = await qdrant.collectionExists(config.collection);
+  if (!exists) {
+    res.json({ documents: [] });
+    return;
+  }
+  const { hits } = await qdrant.facet(config.collection, {
+    key: "source",
+    filter: tenantFilter(caller(res).tenant),
+    limit: 100,
+    exact: true,
+  });
+  res.json({ documents: hits.map((h) => ({ name: String(h.value), chunks: h.count })) });
+});
 
 /** The job, if it exists AND was created by this caller's key. Anything else looks like "not found". */
 async function getOwnedJob<T extends { ownerKeyId: string }>(q: Queue<T>, jobId: string, who: Caller) {
@@ -57,7 +112,7 @@ async function getOwnedJob<T extends { ownerKeyId: string }>(q: Queue<T>, jobId:
   return job && job.data.ownerKeyId === who.keyId ? job : undefined;
 }
 
-app.post("/ask", auth, rateLimit(redis, "ask", ASK_PER_MINUTE, 60), async (req, res) => {
+app.post("/ask", who, askLimits, async (req, res) => {
   const question = typeof req.body?.question === "string" ? req.body.question.trim() : "";
   if (!question) {
     res.status(400).json({ error: "Send JSON like {\"question\": \"...\"}" });
@@ -68,7 +123,7 @@ app.post("/ask", auth, rateLimit(redis, "ask", ASK_PER_MINUTE, 60), async (req, 
   res.status(202).json({ jobId: job.id, stream: `/ask/${job.id}/stream`, status: `/ask/${job.id}` });
 });
 
-app.get("/ask/:jobId", auth, async (req, res) => {
+app.get("/ask/:jobId", who, async (req, res) => {
   const job = await getOwnedJob(queue, String(req.params.jobId), caller(res));
   if (!job) {
     res.status(404).json({ error: "Job not found (unknown id, or result expired after 1h)" });
@@ -81,7 +136,7 @@ function sse(res: Response, event: string, data: unknown) {
   res.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
 }
 
-app.get("/ask/:jobId/stream", auth, async (req, res) => {
+app.get("/ask/:jobId/stream", who, async (req, res) => {
   const jobId = String(req.params.jobId);
   const job = await getOwnedJob(queue, jobId, caller(res));
   if (!job) {
@@ -192,6 +247,9 @@ app.get("/index/:jobId", auth, async (req, res) => {
     error: state === "failed" ? job.failedReason : null,
   });
 });
+
+// The web UI. Served after the API routes, so it can never shadow one.
+if (existsSync(WEB_DIST)) app.use(express.static(WEB_DIST));
 
 // Upload errors (too big, wrong type) are the client's fault → 400. Anything else → 500.
 app.use((err: Error, _req: Request, res: Response, _next: NextFunction) => {

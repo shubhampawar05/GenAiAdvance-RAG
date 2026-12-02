@@ -8,7 +8,7 @@ const K2 = "k_bbbbbbbbbbbbbbbbbbbbbbbbbbbb";
 test("parses key:tenant:role entries and stores only hashes", () => {
   const keys = parseApiKeys(` ${K1}:acme:admin , ${K2}:globex:reader `);
   assert.equal(keys.size, 2);
-  assert.deepEqual(keys.get(hashKey(K1)), { keyId: hashKey(K1).slice(0, 12), tenant: "acme", role: "admin" });
+  assert.deepEqual(keys.get(hashKey(K1)), { keyId: hashKey(K1).slice(0, 12), tenant: "acme", role: "admin", isPublic: false });
   assert.equal(keys.get(hashKey(K2))?.role, "reader");
   assert.ok(![...keys.keys()].includes(K1)); // raw key is not a map key
 });

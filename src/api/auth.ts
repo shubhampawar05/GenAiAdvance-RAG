@@ -18,10 +18,14 @@ import type { Redis } from "ioredis";
 export type Role = "admin" | "reader";
 
 export interface Caller {
-  keyId: string; // safe-to-log id of the API key
+  keyId: string; // safe-to-log id of the API key ("public" for anonymous demo visitors)
   tenant: string;
   role: Role;
+  isPublic: boolean; // anonymous demo visitor (no key)
 }
+
+/** Owner id shared by all anonymous demo visitors. Their jobs stay private only through unguessable UUIDs. */
+export const PUBLIC_KEY_ID = "public";
 
 const MIN_KEY_LENGTH = 24;
 const TENANT_PATTERN = /^[A-Za-z0-9_-]{1,64}$/;
@@ -42,7 +46,7 @@ export function parseApiKeys(raw: string | undefined): Map<string, Caller> {
     if (role !== "admin" && role !== "reader") throw new Error(`${where}: role must be "admin" or "reader"`);
     const hash = hashKey(key);
     if (keys.has(hash)) throw new Error(`${where}: duplicate key`);
-    keys.set(hash, { keyId: hash.slice(0, 12), tenant, role });
+    keys.set(hash, { keyId: hash.slice(0, 12), tenant, role, isPublic: false });
   }
   return keys;
 }
@@ -71,6 +75,22 @@ export function requireApiKey(keys: Map<string, Caller>) {
   };
 }
 
+/**
+ * Like requireApiKey, but a request WITHOUT a key is let in as an anonymous reader of `publicTenant` (the demo).
+ * A request with a WRONG key is still rejected, so typos don't silently downgrade an admin to a visitor.
+ * With no publicTenant configured this behaves exactly like requireApiKey.
+ */
+export function identify(keys: Map<string, Caller>, publicTenant: string | undefined) {
+  const strict = requireApiKey(keys);
+  return (req: Request, res: Response, next: NextFunction) => {
+    if (publicTenant && !extractKey(req)) {
+      res.locals.caller = { keyId: PUBLIC_KEY_ID, tenant: publicTenant, role: "reader", isPublic: true } satisfies Caller;
+      return next();
+    }
+    strict(req, res, next);
+  };
+}
+
 export function requireRole(role: Role) {
   return (_req: Request, res: Response, next: NextFunction) => {
     if (caller(res).role !== role) {
@@ -85,16 +105,23 @@ export function requireRole(role: Role) {
  * Fixed-window rate limit per API key, stored in Redis so it holds across several API servers.
  * `name` separates budgets (asking and uploading are limited independently).
  */
-export function rateLimit(redis: Redis, name: string, max: number, windowSeconds: number) {
-  return async (_req: Request, res: Response, next: NextFunction) => {
+export function rateLimit(
+  redis: Redis,
+  name: string,
+  max: number,
+  windowSeconds: number,
+  bucket: (req: Request, res: Response) => string = (_req, res) => caller(res).keyId,
+  message?: string, // shown instead of the default "try again in Ns"
+) {
+  return async (req: Request, res: Response, next: NextFunction) => {
     const window = Math.floor(Date.now() / 1000 / windowSeconds);
-    const key = `ratelimit:${name}:${caller(res).keyId}:${window}`;
+    const key = `ratelimit:${name}:${bucket(req, res)}:${window}`;
     const [[, count]] = (await redis.multi().incr(key).expire(key, windowSeconds).exec()) as [[unknown, number]];
     res.set("RateLimit-Limit", String(max));
     res.set("RateLimit-Remaining", String(Math.max(0, max - count)));
     if (count > max) {
       const retryAfter = (window + 1) * windowSeconds - Math.floor(Date.now() / 1000);
-      res.status(429).set("Retry-After", String(retryAfter)).json({ error: `Rate limit reached, try again in ${retryAfter}s` });
+      res.status(429).set("Retry-After", String(retryAfter)).json({ error: message ?? `Rate limit reached, try again in ${retryAfter}s` });
       return;
     }
     next();

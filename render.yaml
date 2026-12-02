@@ -1,0 +1,68 @@
+# Render Blueprint: Dashboard → New → Blueprint → pick this repo. Render creates both resources below and asks
+# for every `sync: false` value (secrets are never stored in git).
+#
+# One free web service runs the API, the UI and both workers in a single process (src/main.ts), so uploads
+# and indexing share the same disk. Vectors live in Qdrant Cloud (free tier); see README → Deploy.
+services:
+  - type: web
+    name: advance-rag
+    runtime: node
+    plan: free
+    buildCommand: npm ci --include=dev && npm run build
+    startCommand: npm start
+    healthCheckPath: /health
+    autoDeploy: true
+    envVars:
+      - key: NODE_VERSION
+        value: "24"
+      # ── secrets: Render prompts for these on first deploy ──
+      - key: OPENAI_API_KEY
+        sync: false
+      - key: QDRANT_URL # e.g. https://xxxx.cloud.qdrant.io:6333
+        sync: false
+      - key: QDRANT_API_KEY
+        sync: false
+      - key: API_KEYS # <your-admin-key>:demo:admin
+        sync: false
+      # ── wiring ──
+      - key: REDIS_URL
+        fromService:
+          type: keyvalue
+          name: advance-rag-redis
+          property: connectionString
+      - key: QDRANT_COLLECTION
+        value: advance-rag
+      - key: TRUST_PROXY # Render puts one proxy in front of the app; needed for per-IP limits
+        value: "1"
+      # ── public demo: anyone can ask about tenant "demo", costs capped ──
+      - key: PUBLIC_DEMO_TENANT
+        value: demo
+      - key: DEFAULT_TENANT
+        value: demo
+      - key: PUBLIC_ASK_PER_MINUTE_PER_IP
+        value: "3"
+      - key: PUBLIC_ASK_PER_DAY
+        value: "100"
+      - key: RATE_LIMIT_ASK_PER_MINUTE
+        value: "10"
+      - key: RATE_LIMIT_UPLOADS_PER_HOUR
+        value: "20"
+      - key: MIN_RELEVANCE_SCORE
+        value: "0.3"
+      # ── models and capacity (free instance: 512 MB RAM) ──
+      - key: SMALL_MODEL
+        value: gpt-5-nano
+      - key: ANSWER_MODEL
+        value: gpt-5-mini
+      - key: EMBEDDING_MODEL
+        value: text-embedding-3-small
+      - key: WORKER_CONCURRENCY
+        value: "2"
+      - key: INDEX_WORKER_CONCURRENCY
+        value: "1"
+
+  - type: keyvalue
+    name: advance-rag-redis
+    plan: free
+    maxmemoryPolicy: noeviction # BullMQ must never have keys evicted
+    ipAllowList: [] # reachable only from your Render services

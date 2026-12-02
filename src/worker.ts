@@ -13,11 +13,16 @@ import { UnrecoverableError, Worker } from "bullmq";
 import { createRedis } from "./queue/connection.js";
 import { ASK_QUEUE, type AskJobData, type AskResult, type ProgressPayload } from "./queue/ask-queue.js";
 import { INDEX_QUEUE, type IndexJobData, type IndexFileResult } from "./queue/index-queue.js";
-import { askGuarded } from "./query/ask-guarded.js";
+import { askGuarded, type AskEvent } from "./query/ask-guarded.js";
+import { cacheAnswer, getCachedAnswer, invalidateTenant } from "./query/answer-cache.js";
 import { indexFile } from "./indexing/indexer.js";
 
 const CONCURRENCY = Number(process.env.WORKER_CONCURRENCY ?? 5);
 const INDEX_CONCURRENCY = Number(process.env.INDEX_WORKER_CONCURRENCY ?? 2);
+const REPLAY_DELAY_MS = 250; // pacing of cached events, so the UI trace still animates
+
+const cacheRedis = createRedis();
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 /**
  * 429 (rate limit) and 5xx are temporary, so let BullMQ retry them. Other 4xx (bad key, bad request) will
@@ -38,8 +43,27 @@ const worker = new Worker<AskJobData, AskResult>(
     const publish = (event: ProgressPayload["event"]) => {
       job.updateProgress({ seq: seq++, event } satisfies ProgressPayload).catch(() => {});
     };
+    const { question, tenant } = job.data;
+
+    // Repeated question with unchanged documents → replay the stored run, 0 OpenAI calls.
+    const cached = await getCachedAnswer(cacheRedis, tenant, question).catch(() => null);
+    if (cached && cached.result.status === "answered") {
+      publish({ type: "cache_hit" });
+      for (const event of cached.events) {
+        await sleep(REPLAY_DELAY_MS);
+        publish(event);
+      }
+      return { ...cached.result, cached: true };
+    }
+
+    const events: AskEvent[] = [];
     try {
-      return await askGuarded(job.data.question, job.data.tenant, publish);
+      const result = await askGuarded(question, tenant, (e) => {
+        events.push(e);
+        publish(e);
+      });
+      await cacheAnswer(cacheRedis, tenant, question, { events, result }).catch(() => {});
+      return result;
     } catch (err) {
       throw classifyError(err);
     }
@@ -64,6 +88,7 @@ const indexWorker = new Worker<IndexJobData, IndexFileResult>(
     try {
       const result = await indexFile(filePath, tenant, originalName);
       await rm(filePath, { force: true }); // indexed; the upload is no longer needed
+      await invalidateTenant(cacheRedis, tenant); // cached answers may be outdated now
       return result;
     } catch (rawErr) {
       const missing = (rawErr as NodeJS.ErrnoException).code === "ENOENT";

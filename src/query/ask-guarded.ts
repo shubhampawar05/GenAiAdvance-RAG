@@ -16,12 +16,14 @@ import type { Attempt } from "./crag-logic.js";
 export type AskEvent =
   | { type: "input_guard"; allowed: boolean; piiMasked: number; relevance: number | null }
   | CragEvent
-  | { type: "output_guard"; redacted: number };
+  | { type: "output_guard"; redacted: number }
+  | { type: "cache_hit" }; // the events that follow are a replay of a cached run
 
 export type AskResult =
   | { status: "rejected"; reason: RejectReason; message: string }
   | {
       status: "answered";
+      cached?: boolean; // true when served from the answer cache (0 OpenAI calls)
       answer: string;
       sources: ChunkPayload[];
       passed: boolean;

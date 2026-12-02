@@ -3,3 +3,7 @@ dist
 .env
 .DS_Store
 uploads/
+# Source documents for indexing stay local (large, often third-party)
+docs/*.pdf
+web/dist
+.claude/

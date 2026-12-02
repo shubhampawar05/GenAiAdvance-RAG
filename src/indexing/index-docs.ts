@@ -9,6 +9,8 @@ import { readdir } from "node:fs/promises";
 import path from "node:path";
 import { config } from "../config.js";
 import { qdrant } from "../lib/qdrant.js";
+import { invalidateTenant } from "../query/answer-cache.js";
+import { Redis } from "ioredis";
 import { SUPPORTED_EXTENSIONS, chunkPages, loadFile, storeChunks, type LoadedPage } from "./indexer.js";
 
 const DOCS_DIR = path.resolve("docs");
@@ -40,6 +42,11 @@ async function main() {
 
   const { count } = await qdrant.count(config.collection);
   console.log(`✅ Done. Collection now holds ${count} chunks.`);
+
+  // Cached answers were based on the old documents. Best effort: indexing still succeeded if Redis is down.
+  const redis = new Redis(config.redisUrl, { maxRetriesPerRequest: 1, connectTimeout: 3000 }); // fail fast, never hang
+  await invalidateTenant(redis, tenant).catch(() => console.log("   (answer cache not cleared: Redis unreachable)"));
+  redis.disconnect();
 }
 
 main().catch((err) => {

@@ -21,7 +21,15 @@ import {
 /** Progress events, so a CLI (now) or an HTTP stream (Step 7) can show what's happening. */
 export type CragEvent =
   | { type: "translated"; translated: TranslatedQuery }
-  | { type: "retrieved"; attempt: number; searchTexts: number; unique: number }
+  | {
+      type: "retrieved";
+      attempt: number;
+      searchTexts: number;
+      candidates: number;
+      unique: number;
+      // what the trace UI shows: the chunks that made the cut and how many searches agreed on each
+      top: { source: string; page?: number; rrfScore: number; foundBy: number }[];
+    }
   | { type: "answered"; attempt: number }
   | { type: "judged"; attempt: Attempt }
   | { type: "retrying"; attempt: number; newKeywords: string[] };
@@ -52,7 +60,19 @@ export async function correctiveRag(
 
     const retrieval = await retrieve(searchTexts, tenant);
     const sources = retrieval.top.map((r) => r.item);
-    onEvent({ type: "retrieved", attempt: n, searchTexts: searchTexts.length, unique: retrieval.unique });
+    onEvent({
+      type: "retrieved",
+      attempt: n,
+      searchTexts: searchTexts.length,
+      candidates: retrieval.candidates,
+      unique: retrieval.unique,
+      top: retrieval.top.map((r) => ({
+        source: r.item.source,
+        page: r.item.page,
+        rrfScore: r.rrfScore,
+        foundBy: r.foundBy.length,
+      })),
+    });
 
     const answer = await generateAnswer(question, sources);
     onEvent({ type: "answered", attempt: n });
