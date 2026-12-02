@@ -39,11 +39,16 @@ const UPLOADS_PER_HOUR = Number(process.env.RATE_LIMIT_UPLOADS_PER_HOUR ?? 20);
 
 /**
  * Public demo: when PUBLIC_DEMO_TENANT is set, visitors WITHOUT a key can ask questions about that tenant's
- * documents (read-only). Their cost is capped twice: per IP per minute, and a shared cap per day for everyone.
+ * documents (read-only). Each question costs ~8–14 model calls, so their cost is capped three ways: per IP per
+ * minute (no bursts), per IP per day (one visitor can't drain the budget), and a shared cap per day for everyone
+ * (the hard ceiling on daily spend).
  */
 const PUBLIC_DEMO_TENANT = process.env.PUBLIC_DEMO_TENANT || undefined;
 const PUBLIC_ASK_PER_MINUTE_PER_IP = Number(process.env.PUBLIC_ASK_PER_MINUTE_PER_IP ?? 3);
-const PUBLIC_ASK_PER_DAY = Number(process.env.PUBLIC_ASK_PER_DAY ?? 100);
+const PUBLIC_ASK_PER_DAY_PER_IP = Number(process.env.PUBLIC_ASK_PER_DAY_PER_IP ?? 10);
+const PUBLIC_ASK_PER_DAY = Number(process.env.PUBLIC_ASK_PER_DAY ?? 50);
+/** Longer questions mean more tokens in every one of those calls. Applies to everyone, key holders included. */
+const MAX_QUESTION_CHARS = Number(process.env.MAX_QUESTION_CHARS ?? 500);
 const WEB_DIST = path.resolve("web/dist");
 
 const redis = createRedis(); // rate-limit counters
@@ -70,20 +75,53 @@ const auth = requireApiKey(API_KEYS); // key required (uploads)
 const who = identify(API_KEYS, PUBLIC_DEMO_TENANT); // key, or anonymous demo visitor (asking)
 
 const keyAskLimit = rateLimit(redis, "ask", ASK_PER_MINUTE, 60);
-const ipAskLimit = rateLimit(redis, "ask-public-ip", PUBLIC_ASK_PER_MINUTE_PER_IP, 60, (req) => req.ip ?? "unknown");
+const ip = (req: Request) => req.ip ?? "unknown";
+const ipAskLimit = rateLimit(redis, "ask-public-ip", PUBLIC_ASK_PER_MINUTE_PER_IP, 60, ip);
+const ipDailyAskLimit = rateLimit(
+  redis, "ask-public-ip-day", PUBLIC_ASK_PER_DAY_PER_IP, 24 * 3600, ip,
+  `The public demo allows ${PUBLIC_ASK_PER_DAY_PER_IP} questions per visitor per day. Please come back tomorrow.`,
+);
 const dailyAskLimit = rateLimit(
   redis, "ask-public-day", PUBLIC_ASK_PER_DAY, 24 * 3600, () => "all",
   "The public demo has used today's question budget. Please try again tomorrow.",
 );
 
-/** Key holders get their per-key limit; anonymous visitors get the per-IP limit AND the shared daily cap. */
-async function askLimits(req: Request, res: Response, next: NextFunction) {
-  if (!caller(res).isPublic) return keyAskLimit(req, res, next);
-  let passedIp = false;
-  await ipAskLimit(req, res, () => {
-    passedIp = true;
-  });
-  if (passedIp) await dailyAskLimit(req, res, next);
+type Middleware = (req: Request, res: Response, next: NextFunction) => unknown;
+
+/** Run limiters in order; stop at the first one that rejects (so a rejected visitor never uses up a later budget). */
+function chain(...limits: Middleware[]): Middleware {
+  return async (req, res, next) => {
+    for (const limit of limits) {
+      let passed = false;
+      await limit(req, res, () => {
+        passed = true;
+      });
+      if (!passed) return;
+    }
+    next();
+  };
+}
+
+const publicAskLimits = chain(ipAskLimit, ipDailyAskLimit, dailyAskLimit);
+
+/** Question must be non-empty and short. Runs BEFORE the limits, so a bad request doesn't use up anyone's budget. */
+function validateQuestion(req: Request, res: Response, next: NextFunction) {
+  const question = typeof req.body?.question === "string" ? req.body.question.trim() : "";
+  if (!question) {
+    res.status(400).json({ error: "Send JSON like {\"question\": \"...\"}" });
+    return;
+  }
+  if (question.length > MAX_QUESTION_CHARS) {
+    res.status(400).json({ error: `Questions can be at most ${MAX_QUESTION_CHARS} characters (yours has ${question.length}).` });
+    return;
+  }
+  res.locals.question = question;
+  next();
+}
+
+/** Key holders get their per-key limit; anonymous visitors get per-IP (minute + day) AND the shared daily cap. */
+function askLimits(req: Request, res: Response, next: NextFunction) {
+  return caller(res).isPublic ? publicAskLimits(req, res, next) : keyAskLimit(req, res, next);
 }
 
 app.get("/me", who, (_req, res) => {
@@ -112,12 +150,8 @@ async function getOwnedJob<T extends { ownerKeyId: string }>(q: Queue<T>, jobId:
   return job && job.data.ownerKeyId === who.keyId ? job : undefined;
 }
 
-app.post("/ask", who, askLimits, async (req, res) => {
-  const question = typeof req.body?.question === "string" ? req.body.question.trim() : "";
-  if (!question) {
-    res.status(400).json({ error: "Send JSON like {\"question\": \"...\"}" });
-    return;
-  }
+app.post("/ask", who, validateQuestion, askLimits, async (_req, res) => {
+  const question = res.locals.question as string;
   const { tenant, keyId } = caller(res);
   const job = await queue.add("ask", { question, tenant, ownerKeyId: keyId }, { jobId: randomUUID() });
   res.status(202).json({ jobId: job.id, stream: `/ask/${job.id}/stream`, status: `/ask/${job.id}` });

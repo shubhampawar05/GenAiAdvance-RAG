@@ -190,7 +190,7 @@ export function App() {
               rows={2}
               placeholder={hasDocs ? "Ask about the documents" : "Add a document first"}
               value={question}
-              maxLength={2000}
+              maxLength={500}
               onChange={(e) => setQuestion(e.target.value)}
               onKeyDown={(e) => {
                 if (e.key === "Enter" && !e.shiftKey) {

@@ -45,7 +45,8 @@ browser ──HTTP──► Express API ──► Redis (BullMQ queues, rate lim
 - **Uploads** (PDF/Markdown/text) are indexed by a background worker; re-uploading a file replaces it safely
   (new version written before the old one is deleted).
 - **Answer cache**: repeated questions replay the stored run (0 model calls); invalidated when documents change.
-- **Public demo mode**: visitors can ask without a key, capped per IP and per day; uploading needs a key.
+- **Public demo mode**: visitors can ask without a key, capped at 3/min and 10/day per IP and 50/day in total (questions ≤ 500
+  chars), so daily OpenAI spend has a hard ceiling; uploading needs a key.
 
 ## Run locally
 

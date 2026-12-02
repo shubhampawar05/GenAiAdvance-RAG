@@ -5,7 +5,8 @@
 # and indexing share the same disk. Vectors live in Qdrant Cloud (free tier); see README → Deploy.
 #
 # Only settings that differ from the code's defaults are listed. Models, rate limits (10 asks/min per key,
-# 20 uploads/hour), demo caps (3/min per IP, 100/day) and MIN_RELEVANCE_SCORE (0.3) use the defaults; add a
+# 20 uploads/hour), demo caps (3/min and 10/day per IP, 50/day total), max question length (500 chars) and
+# MIN_RELEVANCE_SCORE (0.3) use the defaults; add a
 # variable in the Render dashboard to change any of them.
 services:
   - type: web
