@@ -12,6 +12,7 @@ import { embed } from "../lib/openai.js";
 import { qdrant, ensureCollection, deleteOldVersions, type ChunkPayload } from "../lib/qdrant.js";
 
 export const SUPPORTED_EXTENSIONS = [".pdf", ".md", ".txt"];
+const UPSERT_BATCH_SIZE = 256; // ~8 MB per request with 1536-dim vectors, well under Qdrant's 32 MB limit
 
 export interface LoadedPage {
   text: string;
@@ -67,10 +68,13 @@ export async function storeChunks(chunks: ChunkPayload[], { fresh = false, repla
   const indexRun = randomUUID();
   const vectors = await embed(chunks.map((c) => c.text));
   await ensureCollection(vectors[0].length, fresh);
-  await qdrant.upsert(config.collection, {
-    wait: true,
-    points: chunks.map((payload, i) => ({ id: randomUUID(), vector: vectors[i], payload: { ...payload, indexRun } })),
-  });
+  const points = chunks.map((payload, i) => ({ id: randomUUID(), vector: vectors[i], payload: { ...payload, indexRun } }));
+  // Qdrant rejects request bodies over 32 MB. A 1536-dim vector is ~30 KB as JSON, so send a few hundred at a time.
+  for (let i = 0; i < points.length; i += UPSERT_BATCH_SIZE) {
+    await qdrant.upsert(config.collection, { wait: true, points: points.slice(i, i + UPSERT_BATCH_SIZE) });
+  }
+  // If a batch above failed, we never get here: the old version stays, and a retry's deleteOldVersions also
+  // removes this run's partial chunks (they have a different indexRun).
   await deleteOldVersions(tenant, replaceSources, indexRun);
   return chunks.length;
 }

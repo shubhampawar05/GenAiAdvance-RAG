@@ -52,3 +52,15 @@ export async function retrieve(
     top: fused.slice(0, topK),
   };
 }
+
+/**
+ * Similarity (cosine, 0–1) of the single closest chunk in this tenant's documents, or null if there are none.
+ * Used by the input guard as a cheap "do the documents cover this at all?" check: 1 embedding + 1 search.
+ */
+export async function bestMatchScore(text: string, tenant: string): Promise<number | null> {
+  const { exists } = await qdrant.collectionExists(config.collection);
+  if (!exists) return null;
+  const [vector] = await embed([text]);
+  const res = await qdrant.query(config.collection, { query: vector, filter: tenantFilter(tenant), limit: 1 });
+  return res.points[0]?.score ?? null;
+}

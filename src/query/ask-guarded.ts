@@ -14,7 +14,7 @@ import { correctiveRag, type CragEvent } from "./crag.js";
 import type { Attempt } from "./crag-logic.js";
 
 export type AskEvent =
-  | { type: "input_guard"; allowed: boolean; piiMasked: number }
+  | { type: "input_guard"; allowed: boolean; piiMasked: number; relevance: number | null }
   | CragEvent
   | { type: "output_guard"; redacted: number };
 
@@ -35,8 +35,13 @@ export async function askGuarded(
   tenant: string,
   onEvent: (e: AskEvent) => void = () => {},
 ): Promise<AskResult> {
-  const input = await inputGuard(question);
-  onEvent({ type: "input_guard", allowed: input.allowed, piiMasked: input.allowed ? input.piiMasked.length : 0 });
+  const input = await inputGuard(question, tenant);
+  onEvent({
+    type: "input_guard",
+    allowed: input.allowed,
+    piiMasked: input.allowed ? input.piiMasked.length : 0,
+    relevance: input.relevance ?? null,
+  });
   if (!input.allowed) return { status: "rejected", reason: input.reason, message: input.message };
 
   const rag = await correctiveRag(input.question, tenant, undefined, onEvent);

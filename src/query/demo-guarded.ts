@@ -15,7 +15,8 @@ console.log(`\n❓ ${question}\n`);
 
 function log(e: AskEvent) {
   if (e.type === "input_guard") {
-    console.log(`🛡️  Input guard: ${e.allowed ? "allowed" : "REJECTED"}${e.piiMasked ? ` (${e.piiMasked} PII value(s) masked)` : ""}`);
+    const rel = e.relevance === null ? "no documents" : e.relevance.toFixed(3);
+    console.log(`🛡️  Input guard: ${e.allowed ? "allowed" : "REJECTED"} (relevance ${rel})${e.piiMasked ? ` (${e.piiMasked} PII value(s) masked)` : ""}`);
   } else if (e.type === "judged") {
     console.log(`⚖️  Attempt ${e.attempt.attempt}: score ${e.attempt.verdict.score}/10`);
   } else if (e.type === "retrying") {

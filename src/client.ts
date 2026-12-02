@@ -46,7 +46,7 @@ for await (const chunk of stream.body!) {
     else if (event === "progress") {
       const e = payload.event;
       const line =
-        e.type === "input_guard" ? `🛡️  input guard: ${e.allowed ? "allowed" : "rejected"}` :
+        e.type === "input_guard" ? `🛡️  input guard: ${e.allowed ? "allowed" : "rejected"} (relevance ${e.relevance?.toFixed(3) ?? "n/a"})` :
         e.type === "translated" ? `🔀 translated (${e.translated.subQuestions.length} sub-questions)` :
         e.type === "retrieved" ? `📥 attempt ${e.attempt}: ${e.searchTexts} search texts → ${e.unique} chunks` :
         e.type === "answered" ? `💬 attempt ${e.attempt}: answer drafted` :
