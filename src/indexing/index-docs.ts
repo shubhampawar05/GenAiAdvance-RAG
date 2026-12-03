@@ -27,7 +27,12 @@ async function main() {
       console.log(`  skipping ${file} (unsupported type)`);
       continue;
     }
-    pages.push(...(await loadFile(path.join(DOCS_DIR, file), file)));
+    const filePages = await loadFile(path.join(DOCS_DIR, file), file);
+    if (filePages.length === 0) {
+      console.log(`  ⚠️  skipping ${file}: no readable text (a scanned PDF needs OCR, which isn't supported yet)`);
+      continue;
+    }
+    pages.push(...filePages);
     sources.push(file);
   }
   console.log(`   → ${pages.length} pages/files`);

@@ -5,20 +5,16 @@
 import { randomUUID } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import path from "node:path";
-import { RecursiveCharacterTextSplitter } from "@langchain/textsplitters";
 import { PDFParse } from "pdf-parse";
 import { config } from "../config.js";
 import { embed } from "../lib/openai.js";
 import { qdrant, ensureCollection, deleteOldVersions, type ChunkPayload } from "../lib/qdrant.js";
+import { chunkDocument, embeddingText, type LoadedPage } from "./chunking.js";
+
+export type { LoadedPage };
 
 export const SUPPORTED_EXTENSIONS = [".pdf", ".md", ".txt"];
 const UPSERT_BATCH_SIZE = 256; // ~8 MB per request with 1536-dim vectors, well under Qdrant's 32 MB limit
-
-export interface LoadedPage {
-  text: string;
-  source: string;
-  page?: number;
-}
 
 /** Read one file. `source` is the name stored with each chunk (shown as the citation). */
 export async function loadFile(filePath: string, source = path.basename(filePath)): Promise<LoadedPage[]> {
@@ -39,14 +35,28 @@ export async function loadFile(filePath: string, source = path.basename(filePath
   throw new Error(`Unsupported file type "${ext}" (supported: ${SUPPORTED_EXTENSIONS.join(", ")})`);
 }
 
+/**
+ * Chunk pages from one or more files (see chunking.ts for how). Pages are grouped by file first, so each file is
+ * chunked as one continuous text and chunks never mix files.
+ */
 export async function chunkPages(pages: LoadedPage[], tenant: string): Promise<ChunkPayload[]> {
-  const splitter = new RecursiveCharacterTextSplitter({ chunkSize: 1000, chunkOverlap: 200 });
+  const bySource = new Map<string, LoadedPage[]>();
+  for (const page of pages) bySource.set(page.source, [...(bySource.get(page.source) ?? []), page]);
   const chunks: ChunkPayload[] = [];
-  for (const page of pages) {
-    const pieces = await splitter.splitText(page.text);
-    pieces.forEach((text, i) => chunks.push({ text, source: page.source, page: page.page, chunkIndex: i, tenant }));
-  }
+  for (const filePages of bySource.values()) chunks.push(...(await chunkDocument(filePages, tenant)));
   return chunks;
+}
+
+/** A file with no readable text, e.g. a scanned PDF (images of pages). Retrying won't help. */
+export class NoTextError extends Error {
+  constructor(source: string) {
+    super(
+      source.toLowerCase().endsWith(".pdf")
+        ? `No text could be read from ${source}. It is probably a scanned PDF (pages are images), and OCR isn't supported yet.`
+        : `${source} is empty.`,
+    );
+    this.name = "NoTextError";
+  }
 }
 
 export interface StoreOptions {
@@ -66,7 +76,8 @@ export async function storeChunks(chunks: ChunkPayload[], { fresh = false, repla
   const tenant = chunks[0].tenant;
   if (chunks.some((c) => c.tenant !== tenant)) throw new Error("storeChunks: all chunks must belong to one tenant");
   const indexRun = randomUUID();
-  const vectors = await embed(chunks.map((c) => c.text));
+  // The vector is made from the chunk WITH its document/section header; the payload keeps the plain text.
+  const vectors = await embed(chunks.map(embeddingText));
   await ensureCollection(vectors[0].length, fresh);
   const points = chunks.map((payload, i) => ({ id: randomUUID(), vector: vectors[i], payload: { ...payload, indexRun } }));
   // Qdrant rejects request bodies over 32 MB. A 1536-dim vector is ~30 KB as JSON, so send a few hundred at a time.
@@ -89,6 +100,8 @@ export interface IndexFileResult {
 export async function indexFile(filePath: string, tenant: string, source = path.basename(filePath)): Promise<IndexFileResult> {
   const pages = await loadFile(filePath, source);
   const chunks = await chunkPages(pages, tenant);
+  // Fail loudly instead of reporting a successful upload that added nothing searchable.
+  if (chunks.length === 0) throw new NoTextError(source);
   const stored = await storeChunks(chunks, { replaceSources: [source] });
   return { source, pages: pages.length, chunks: stored };
 }

@@ -7,8 +7,10 @@ export const qdrant = new QdrantClient({ url: config.qdrantUrl, apiKey: config.q
 export interface ChunkPayload {
   text: string;
   source: string; // file name
-  page?: number;
-  chunkIndex: number;
+  page?: number; // page the chunk starts on (PDFs)
+  pageEnd?: number; // page it ends on, only when it runs over a page break
+  section?: string; // heading path, e.g. "Event Loop > Microtasks" (Markdown)
+  chunkIndex: number; // position in the file, in reading order
   tenant: string; // owner; every search and delete is filtered by it, so tenants never see each other's chunks
   indexRun?: string; // id of the indexing run that wrote this chunk (lets re-indexing swap versions safely)
 }
@@ -40,6 +42,9 @@ export async function ensureCollection(size: number, recreate = false) {
     wait: true,
   });
   await qdrant.createPayloadIndex(config.collection, { field_name: "source", field_schema: "keyword", wait: true });
+  // deleteOldVersions filters on indexRun. Qdrant Cloud collections run in strict mode, which rejects any filter on
+  // a field without an index ("Bad Request"), so replacing a file fails without this one.
+  await qdrant.createPayloadIndex(config.collection, { field_name: "indexRun", field_schema: "keyword", wait: true });
 }
 
 /**
