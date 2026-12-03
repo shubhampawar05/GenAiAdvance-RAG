@@ -24,6 +24,8 @@ export interface Source {
   text: string;
   source: string;
   page?: number;
+  pageEnd?: number;
+  section?: string;
   chunkIndex: number;
 }
 

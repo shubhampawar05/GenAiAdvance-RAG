@@ -29,15 +29,26 @@ Open http://localhost:6333/dashboard to look at the stored chunks.
   many little calls (rewriting queries, judging answers) and a stronger **answer** model for the final reply.
 
 ## Step 1 — Indexing (`src/indexing/index-docs.ts`)
-Same as simple RAG, written without LangChain wrappers so every stage is visible:
-1. **Load**: PDFs are read page by page (so answers can cite pages); `.md`/`.txt` files are read whole.
-2. **Chunk**: `RecursiveCharacterTextSplitter` makes about 1000-character pieces with 200 characters of overlap,
-   so a sentence cut at a boundary still appears whole in one chunk.
-3. **Embed**: `text-embedding-3-small` turns each chunk into a 1536-number vector, sent in batches of 100.
-4. **Store**: each Qdrant point = vector + payload `{ text, source, page, chunkIndex }`. The payload is
-   what we hand to the LLM later; the vector is only used for finding it.
+Written without LangChain wrappers so every stage is visible (the chunking logic is in `src/indexing/chunking.ts`):
+1. **Load**: PDFs are read page by page (so answers can cite pages); `.md`/`.txt` files are read whole. A file with no
+   readable text (e.g. a scanned PDF) is rejected with a clear error instead of being "indexed" with 0 chunks.
+2. **Chunk by structure, then by size**:
+   - A PDF's pages are joined into one text first, so a paragraph that runs over a page break stays together. Each
+     chunk records the page it starts on (`page`) and, if it crosses a break, the page it ends on (`pageEnd`).
+   - Markdown is split at its headings first, and each chunk keeps its heading path as `section`
+     (e.g. `Node.js Notes > Event Loop`). `#` lines inside code blocks are ignored.
+   - Each section is then cut into pieces of at most 400 **tokens** (60 tokens of overlap), preferring paragraph and
+     code-block boundaries.
+3. **Embed with context**: the vector is made from the chunk with a short header on top:
+   `Document: nodejs notes` / `Section: Node.js Notes > Event Loop`. A chunk saying "this defaults to true" now
+   carries what "this" is. Only the vector sees the header; the stored text stays the plain passage.
+   `text-embedding-3-small`, batches of 100.
+4. **Store**: each Qdrant point = vector + payload `{ text, source, page, pageEnd, section, chunkIndex }`. The payload
+   is what we hand to the LLM later (with its page range and section); the vector is only used for finding it.
 
-Note: the advanced part of advanced RAG is mostly on the **query side** (Steps 2–5). Indexing stays the same.
+Changing the chunking means re-indexing: `npm run index -- --fresh` locally; uploaded files must be uploaded again.
+
+Note: most of the advanced part is on the **query side** (Steps 2–5), but retrieval can only find what chunking kept intact.
 
 ## Step 2 — Query translation (`src/query/translate.ts`)
 Try it: `npm run translate -- "why does let throw error before declaring but var dont"`

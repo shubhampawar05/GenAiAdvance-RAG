@@ -26,6 +26,14 @@ export function sanitizeDocumentText(text: string): string {
   return text.replace(/<\s*\/?\s*context\s*>/gi, (tag) => tag.replace("<", "‹").replace(">", "›"));
 }
 
+/** "book.pdf, pages 3–4 · Event Loop > Microtasks": where a chunk came from, for the model and for citations. */
+export function chunkLocation(c: Pick<ChunkPayload, "source" | "page" | "pageEnd" | "section">): string {
+  let where = c.source;
+  if (c.page) where += c.pageEnd && c.pageEnd !== c.page ? `, pages ${c.page}–${c.pageEnd}` : `, page ${c.page}`;
+  if (c.section) where += ` · ${c.section}`;
+  return where;
+}
+
 /**
  * Number the chunks and label their source, so the model can cite them and we can map [n] back to files.
  * Wrapped in <context>…</context> so the model can tell document text (data) from instructions.
@@ -33,7 +41,7 @@ export function sanitizeDocumentText(text: string): string {
 export function buildContext(chunks: ChunkPayload[]): string {
   const body = chunks
     .map((c, i) => {
-      const where = c.page ? `${c.source}, page ${c.page}` : c.source;
+      const where = chunkLocation(c);
       return `[${i + 1}] (source: ${sanitizeDocumentText(where)})\n${sanitizeDocumentText(c.text.trim())}`;
     })
     .join("\n\n---\n\n");

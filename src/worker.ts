@@ -15,7 +15,7 @@ import { ASK_QUEUE, type AskJobData, type AskResult, type ProgressPayload } from
 import { INDEX_QUEUE, type IndexJobData, type IndexFileResult } from "./queue/index-queue.js";
 import { askGuarded, type AskEvent } from "./query/ask-guarded.js";
 import { cacheAnswer, getCachedAnswer, invalidateTenant } from "./query/answer-cache.js";
-import { indexFile } from "./indexing/indexer.js";
+import { NoTextError, indexFile } from "./indexing/indexer.js";
 
 const CONCURRENCY = Number(process.env.WORKER_CONCURRENCY ?? 5);
 const INDEX_CONCURRENCY = Number(process.env.INDEX_WORKER_CONCURRENCY ?? 2);
@@ -92,7 +92,11 @@ const indexWorker = new Worker<IndexJobData, IndexFileResult>(
       return result;
     } catch (rawErr) {
       const missing = (rawErr as NodeJS.ErrnoException).code === "ENOENT";
-      const err = missing ? new UnrecoverableError(`Upload not found at ${filePath}`) : classifyError(rawErr);
+      const err = missing
+        ? new UnrecoverableError(`Upload not found at ${filePath}`)
+        : rawErr instanceof NoTextError
+          ? new UnrecoverableError(rawErr.message) // a scanned PDF stays scanned: don't retry
+          : classifyError(rawErr);
       // Clean up the upload once no retry is coming, so uploads/ doesn't fill up with failed files.
       const lastAttempt = job.attemptsMade + 1 >= (job.opts.attempts ?? 1);
       if (err instanceof UnrecoverableError || lastAttempt) await rm(filePath, { force: true });

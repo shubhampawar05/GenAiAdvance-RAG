@@ -39,7 +39,7 @@ export function Answer({ text, sources }: { text: string; sources: Source[] }) {
                   aria-expanded={open === i + 1}
                 >
                   <span className="source-n">{i + 1}</span>
-                  {label(s)}
+                  {label(s, false)}
                 </button>
               </li>
             ))}
@@ -61,7 +61,16 @@ export function Answer({ text, sources }: { text: string; sources: Source[] }) {
   );
 }
 
-const label = (s: Source) => (s.page ? `${s.source}, page ${s.page}` : s.source);
+/**
+ * "book.pdf, pages 3–4 · Event Loop" (matches chunkLocation on the server). The source chips leave the section
+ * out to stay one short line; the opened passage shows it.
+ */
+function label(s: Source, withSection = true): string {
+  let where = s.source;
+  if (s.page) where += s.pageEnd && s.pageEnd !== s.page ? `, pages ${s.page}–${s.pageEnd}` : `, page ${s.page}`;
+  if (withSection && s.section) where += ` · ${s.section}`;
+  return where;
+}
 
 type Cite = (n: number) => ReactNode;
 

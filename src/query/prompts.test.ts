@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { buildContext, buildUserMessage } from "./prompts.js";
+import { buildContext, buildUserMessage, chunkLocation } from "./prompts.js";
 
 const chunks = [
   { text: "TDZ text", source: "notes.md", chunkIndex: 0, tenant: "t1" },
@@ -24,4 +24,11 @@ test("context is fenced in <context> tags, and documents cannot close the fence 
   ]);
   assert.ok(ctx.startsWith("<context>\n") && ctx.endsWith("\n</context>"));
   assert.equal(ctx.match(/<\s*\/?\s*context\s*>/gi)?.length, 2); // only our own opening + closing tag
+});
+
+test("location shows a page range and the section path when known", () => {
+  const base = { source: "book.pdf" };
+  assert.equal(chunkLocation({ ...base, page: 3 }), "book.pdf, page 3");
+  assert.equal(chunkLocation({ ...base, page: 3, pageEnd: 4 }), "book.pdf, pages 3–4");
+  assert.equal(chunkLocation({ source: "notes.md", section: "Event Loop > Microtasks" }), "notes.md · Event Loop > Microtasks");
 });
