@@ -42,6 +42,9 @@ export async function ensureCollection(size: number, recreate = false) {
     wait: true,
   });
   await qdrant.createPayloadIndex(config.collection, { field_name: "source", field_schema: "keyword", wait: true });
+  // deleteOldVersions filters on indexRun. Qdrant Cloud collections run in strict mode, which rejects any filter on
+  // a field without an index ("Bad Request"), so replacing a file fails without this one.
+  await qdrant.createPayloadIndex(config.collection, { field_name: "indexRun", field_schema: "keyword", wait: true });
 }
 
 /**
