@@ -1,11 +1,12 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Answer } from "./Answer";
+import { DocGuideDialog, DocGuides } from "./DocGuide";
 import { PipelineGraph } from "./PipelineGraph";
 import { Trace, type TimedEvent } from "./Trace";
 import { UploadDialog } from "./UploadDialog";
 import {
-  ApiError, ask, getDocuments, getMe, getStoredKey, setStoredKey, streamJob,
-  type AskResult, type DocumentInfo, type Me,
+  ApiError, ask, getDocGuides, getDocuments, getMe, getStoredKey, setStoredKey, streamJob,
+  type AskResult, type DocGuide, type DocumentInfo, type Me,
 } from "./api";
 
 const REPO_URL = "https://github.com/shubhampawar05/GenAiAdvance-RAG";
@@ -76,6 +77,8 @@ export function App() {
   const [selected, setSelected] = useState<number | null>(null);
   const [question, setQuestion] = useState("");
   const [uploadOpen, setUploadOpen] = useState(false);
+  const [guides, setGuides] = useState<DocGuide[] | null>(null);
+  const [guideOpen, setGuideOpen] = useState(false);
   const [tab, setTab] = useState<"answers" | "steps">("answers");
   const nextId = useRef(Math.max(0, ...turns.map((t) => t.id)) + 1);
   const endRef = useRef<HTMLDivElement>(null);
@@ -83,7 +86,14 @@ export function App() {
 
   const loadDocuments = useCallback(() => {
     getDocuments()
-      .then((d) => setDocuments(d.documents))
+      .then((d) => {
+        setDocuments(d.documents);
+        if (d.documents.length === 0) return setGuides([]);
+        setGuides(null); // the first request after indexing writes the guides, which takes a few seconds
+        getDocGuides()
+          .then((g) => setGuides(g.guides))
+          .catch(() => setGuides([]));
+      })
       .catch(() => setDocuments([]));
   }, []);
 
@@ -167,17 +177,24 @@ export function App() {
           {documents === null ? (
             <span className="muted">Loading documents…</span>
           ) : hasDocs ? (
-            <ul className="doc-chips">
+            <button
+              type="button"
+              className="doc-chips"
+              onClick={() => setGuideOpen(true)}
+              title="See what the documents cover"
+              aria-label={`Documents: ${documents.map((d) => d.name).join(", ")}. See what they cover.`}
+            >
               {documents.map((d) => (
-                <li key={d.name} className="doc-chip" title={`${d.chunks.toLocaleString()} passages`}>
+                <span key={d.name} className="doc-chip">
                   <svg viewBox="0 0 16 16" aria-hidden="true">
                     <path d="M4 1.5h5.5L13 5v9.5H4z M9.5 1.5V5H13" />
                   </svg>
                   <span className="doc-name">{d.name}</span>
                   <span className="doc-count">{d.chunks.toLocaleString()}</span>
-                </li>
+                </span>
               ))}
-            </ul>
+              <span className="doc-about">What's inside</span>
+            </button>
           ) : (
             <span className="muted">No documents yet</span>
           )}
@@ -187,6 +204,7 @@ export function App() {
           <button type="button" className="secondary" onClick={() => setUploadOpen(true)}>
             Add documents
           </button>
+          <ThemeButton />
           <a className="gh" href={REPO_URL} target="_blank" rel="noreferrer" aria-label="Source code on GitHub" title="Source code on GitHub">
             <svg viewBox="0 0 16 16" aria-hidden="true">
               <path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0016 8c0-4.42-3.58-8-8-8z" />
@@ -246,7 +264,8 @@ export function App() {
             {turns.length === 0 && (
               <Empty
                 access={access}
-                hasDocs={hasDocs}
+                documents={documents ?? []}
+                guides={guides}
                 onPick={(q) => void submit(q)}
                 onAdd={() => setUploadOpen(true)}
               />
@@ -335,6 +354,15 @@ export function App() {
         </aside>
       </main>
 
+      <DocGuideDialog
+        open={guideOpen}
+        onClose={() => setGuideOpen(false)}
+        documents={documents ?? []}
+        guides={guides}
+        onPick={(q) => void submit(q)}
+        disabled={pending || access !== "ok"}
+      />
+
       <UploadDialog
         open={uploadOpen}
         onClose={() => setUploadOpen(false)}
@@ -376,6 +404,55 @@ function TurnBody({ turn: t }: { turn: Turn }) {
   );
 }
 
+const THEME_KEY = "advance-rag:theme";
+type Theme = "light" | "dark";
+
+/** The theme in effect now: the viewer's pick if they made one (set on <html> by index.html), else the system's. */
+function currentTheme(): Theme {
+  const set = document.documentElement.dataset.theme;
+  if (set === "light" || set === "dark") return set;
+  return window.matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
+}
+
+function ThemeButton() {
+  const [theme, setTheme] = useState<Theme>(currentTheme);
+  useEffect(() => {
+    // Follow system changes until the viewer picks a theme themselves.
+    const mq = window.matchMedia("(prefers-color-scheme: dark)");
+    const onChange = () => {
+      if (!document.documentElement.dataset.theme) setTheme(mq.matches ? "dark" : "light");
+    };
+    mq.addEventListener("change", onChange);
+    return () => mq.removeEventListener("change", onChange);
+  }, []);
+
+  const next: Theme = theme === "dark" ? "light" : "dark";
+  const toggle = () => {
+    document.documentElement.dataset.theme = next;
+    try {
+      localStorage.setItem(THEME_KEY, next);
+    } catch {
+      /* private mode: the choice lasts for this page only */
+    }
+    setTheme(next);
+  };
+  const label = `Switch to ${next} mode`;
+  return (
+    <button type="button" className="theme-btn" onClick={toggle} aria-label={label} title={label}>
+      {theme === "dark" ? (
+        <svg viewBox="0 0 24 24" aria-hidden="true">
+          <circle cx="12" cy="12" r="4" />
+          <path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4" />
+        </svg>
+      ) : (
+        <svg viewBox="0 0 24 24" aria-hidden="true">
+          <path d="M20.5 14.5A8.5 8.5 0 0 1 9.5 3.5a8.5 8.5 0 1 0 11 11z" />
+        </svg>
+      )}
+    </button>
+  );
+}
+
 function liveStage(events: TimedEvent[]): string {
   const last = events[events.length - 1]?.event;
   switch (last?.type) {
@@ -400,12 +477,14 @@ function liveStage(events: TimedEvent[]): string {
 
 function Empty({
   access,
-  hasDocs,
+  documents,
+  guides,
   onPick,
   onAdd,
 }: {
   access: string;
-  hasDocs: boolean;
+  documents: DocumentInfo[];
+  guides: DocGuide[] | null;
   onPick: (q: string) => void;
   onAdd: () => void;
 }) {
@@ -422,7 +501,7 @@ function Empty({
         </button>
       </div>
     );
-  if (!hasDocs)
+  if (documents.length === 0)
     return (
       <div className="empty">
         <h2>Nothing to search yet</h2>
@@ -432,19 +511,27 @@ function Empty({
         </button>
       </div>
     );
+  const noGuides = guides !== null && guides.length === 0;
   return (
     <div className="empty">
       <h2>Ask the documents</h2>
-      <p>Every answer cites the passages it used. Try one of these and watch each step on the right as it runs.</p>
-      <ul className="samples">
-        {SAMPLE_QUESTIONS.map((q) => (
-          <li key={q}>
-            <button type="button" onClick={() => onPick(q)}>
-              {q}
-            </button>
-          </li>
-        ))}
-      </ul>
+      <p>
+        Answers come only from the {documents.length === 1 ? "file" : `${documents.length} files`} below, with citations.
+        Pick a question to start, or ask your own about these topics.
+      </p>
+      {noGuides ? (
+        <ul className="samples">
+          {SAMPLE_QUESTIONS.map((q) => (
+            <li key={q}>
+              <button type="button" onClick={() => onPick(q)}>
+                {q}
+              </button>
+            </li>
+          ))}
+        </ul>
+      ) : (
+        <DocGuides documents={documents} guides={guides} onPick={onPick} />
+      )}
     </div>
   );
 }

@@ -57,6 +57,12 @@ export interface DocumentInfo {
   name: string;
   chunks: number;
 }
+export interface DocGuide {
+  name: string;
+  summary: string;
+  topics: string[];
+  questions: string[];
+}
 
 const KEY_STORAGE = "advance-rag:api-key";
 
@@ -97,6 +103,9 @@ async function json<T>(res: Response): Promise<T> {
 export const getMe = () => fetch("/me", { headers: headers() }).then((r) => json<Me>(r));
 export const getDocuments = () =>
   fetch("/documents", { headers: headers() }).then((r) => json<{ documents: DocumentInfo[] }>(r));
+
+export const getDocGuides = () =>
+  fetch("/documents/guide", { headers: headers() }).then((r) => json<{ guides: DocGuide[] }>(r));
 
 export async function ask(question: string): Promise<string> {
   const res = await fetch("/ask", {
