@@ -13,7 +13,7 @@ export default defineConfig({
       "^/ask(/|$)": api,
       "^/index(/|$)": api, // regex, so /index.html is NOT proxied
       "^/me$": api,
-      "^/documents$": api,
+      "^/documents(/|$)": api,
       "^/health$": api,
     },
   },

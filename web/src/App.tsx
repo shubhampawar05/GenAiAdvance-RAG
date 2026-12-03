@@ -1,11 +1,12 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Answer } from "./Answer";
+import { DocGuideDialog, DocGuides } from "./DocGuide";
 import { PipelineGraph } from "./PipelineGraph";
 import { Trace, type TimedEvent } from "./Trace";
 import { UploadDialog } from "./UploadDialog";
 import {
-  ApiError, ask, getDocuments, getMe, getStoredKey, setStoredKey, streamJob,
-  type AskResult, type DocumentInfo, type Me,
+  ApiError, ask, getDocGuides, getDocuments, getMe, getStoredKey, setStoredKey, streamJob,
+  type AskResult, type DocGuide, type DocumentInfo, type Me,
 } from "./api";
 
 const REPO_URL = "https://github.com/shubhampawar05/GenAiAdvance-RAG";
@@ -76,6 +77,8 @@ export function App() {
   const [selected, setSelected] = useState<number | null>(null);
   const [question, setQuestion] = useState("");
   const [uploadOpen, setUploadOpen] = useState(false);
+  const [guides, setGuides] = useState<DocGuide[] | null>(null);
+  const [guideOpen, setGuideOpen] = useState(false);
   const [tab, setTab] = useState<"answers" | "steps">("answers");
   const nextId = useRef(Math.max(0, ...turns.map((t) => t.id)) + 1);
   const endRef = useRef<HTMLDivElement>(null);
@@ -83,7 +86,14 @@ export function App() {
 
   const loadDocuments = useCallback(() => {
     getDocuments()
-      .then((d) => setDocuments(d.documents))
+      .then((d) => {
+        setDocuments(d.documents);
+        if (d.documents.length === 0) return setGuides([]);
+        setGuides(null); // the first request after indexing writes the guides, which takes a few seconds
+        getDocGuides()
+          .then((g) => setGuides(g.guides))
+          .catch(() => setGuides([]));
+      })
       .catch(() => setDocuments([]));
   }, []);
 
@@ -167,17 +177,24 @@ export function App() {
           {documents === null ? (
             <span className="muted">Loading documents…</span>
           ) : hasDocs ? (
-            <ul className="doc-chips">
+            <button
+              type="button"
+              className="doc-chips"
+              onClick={() => setGuideOpen(true)}
+              title="See what the documents cover"
+              aria-label={`Documents: ${documents.map((d) => d.name).join(", ")}. See what they cover.`}
+            >
               {documents.map((d) => (
-                <li key={d.name} className="doc-chip" title={`${d.chunks.toLocaleString()} passages`}>
+                <span key={d.name} className="doc-chip">
                   <svg viewBox="0 0 16 16" aria-hidden="true">
                     <path d="M4 1.5h5.5L13 5v9.5H4z M9.5 1.5V5H13" />
                   </svg>
                   <span className="doc-name">{d.name}</span>
                   <span className="doc-count">{d.chunks.toLocaleString()}</span>
-                </li>
+                </span>
               ))}
-            </ul>
+              <span className="doc-about">What's inside</span>
+            </button>
           ) : (
             <span className="muted">No documents yet</span>
           )}
@@ -246,7 +263,8 @@ export function App() {
             {turns.length === 0 && (
               <Empty
                 access={access}
-                hasDocs={hasDocs}
+                documents={documents ?? []}
+                guides={guides}
                 onPick={(q) => void submit(q)}
                 onAdd={() => setUploadOpen(true)}
               />
@@ -335,6 +353,15 @@ export function App() {
         </aside>
       </main>
 
+      <DocGuideDialog
+        open={guideOpen}
+        onClose={() => setGuideOpen(false)}
+        documents={documents ?? []}
+        guides={guides}
+        onPick={(q) => void submit(q)}
+        disabled={pending || access !== "ok"}
+      />
+
       <UploadDialog
         open={uploadOpen}
         onClose={() => setUploadOpen(false)}
@@ -400,12 +427,14 @@ function liveStage(events: TimedEvent[]): string {
 
 function Empty({
   access,
-  hasDocs,
+  documents,
+  guides,
   onPick,
   onAdd,
 }: {
   access: string;
-  hasDocs: boolean;
+  documents: DocumentInfo[];
+  guides: DocGuide[] | null;
   onPick: (q: string) => void;
   onAdd: () => void;
 }) {
@@ -422,7 +451,7 @@ function Empty({
         </button>
       </div>
     );
-  if (!hasDocs)
+  if (documents.length === 0)
     return (
       <div className="empty">
         <h2>Nothing to search yet</h2>
@@ -432,19 +461,27 @@ function Empty({
         </button>
       </div>
     );
+  const noGuides = guides !== null && guides.length === 0;
   return (
     <div className="empty">
       <h2>Ask the documents</h2>
-      <p>Every answer cites the passages it used. Try one of these and watch each step on the right as it runs.</p>
-      <ul className="samples">
-        {SAMPLE_QUESTIONS.map((q) => (
-          <li key={q}>
-            <button type="button" onClick={() => onPick(q)}>
-              {q}
-            </button>
-          </li>
-        ))}
-      </ul>
+      <p>
+        Answers come only from the {documents.length === 1 ? "file" : `${documents.length} files`} below, with citations.
+        Pick a question to start, or ask your own about these topics.
+      </p>
+      {noGuides ? (
+        <ul className="samples">
+          {SAMPLE_QUESTIONS.map((q) => (
+            <li key={q}>
+              <button type="button" onClick={() => onPick(q)}>
+                {q}
+              </button>
+            </li>
+          ))}
+        </ul>
+      ) : (
+        <DocGuides documents={documents} guides={guides} onPick={onPick} />
+      )}
     </div>
   );
 }

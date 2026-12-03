@@ -8,6 +8,7 @@
  *   GET  /index/:jobId        JSON status/result of an indexing job
  *   GET  /me                  who am I: tenant, public or not, can upload (the UI uses it)
  *   GET  /documents           the tenant's indexed files and their chunk counts
+ *   GET  /documents/guide     per file: a short summary, topics and sample questions (built once, then cached)
  *   GET  /                    the web UI (built into web/dist by `npm run build`)
  *   GET  /health              (no auth)
  *
@@ -25,6 +26,7 @@ import { caller, identify, parseApiKeys, rateLimit, requireApiKey, type Caller }
 import { config } from "./config.js";
 import { qdrant, tenantFilter } from "./lib/qdrant.js";
 import { createRedis } from "./queue/connection.js";
+import { getDocGuide } from "./query/doc-guide.js";
 import {
   createAskQueue, createAskQueueEvents, parseMaybeJson, type AskResult, type ProgressPayload,
 } from "./queue/ask-queue.js";
@@ -129,19 +131,26 @@ app.get("/me", who, (_req, res) => {
   res.json({ tenant, isPublic, canUpload: !isPublic });
 });
 
-app.get("/documents", who, async (_req, res) => {
+/** The tenant's files and how many chunks each has. */
+async function listDocuments(tenant: string) {
   const { exists } = await qdrant.collectionExists(config.collection);
-  if (!exists) {
-    res.json({ documents: [] });
-    return;
-  }
-  const { hits } = await qdrant.facet(config.collection, {
-    key: "source",
-    filter: tenantFilter(caller(res).tenant),
-    limit: 100,
-    exact: true,
-  });
-  res.json({ documents: hits.map((h) => ({ name: String(h.value), chunks: h.count })) });
+  if (!exists) return [];
+  const { hits } = await qdrant.facet(config.collection, { key: "source", filter: tenantFilter(tenant), limit: 100, exact: true });
+  return hits.map((h) => ({ name: String(h.value), chunks: h.count }));
+}
+
+app.get("/documents", who, async (_req, res) => {
+  res.json({ documents: await listDocuments(caller(res).tenant) });
+});
+
+/** At most this many files get a guide, so a tenant with many files can't trigger a burst of model calls. */
+const MAX_GUIDES = 12;
+
+app.get("/documents/guide", who, async (_req, res) => {
+  const { tenant } = caller(res);
+  const docs = (await listDocuments(tenant)).slice(0, MAX_GUIDES);
+  const guides = await Promise.all(docs.map((d) => getDocGuide(redis, tenant, d.name).catch(() => null)));
+  res.json({ guides: guides.filter((g) => g !== null) });
 });
 
 /** The job, if it exists AND was created by this caller's key. Anything else looks like "not found". */
