@@ -1,25 +1,24 @@
 /* ── Tokens ─────────────────────────────────────────────────────────────
-   An instrument-panel palette: cool green-grey paper, verdigris for the signal path,
-   amber for a retry (a second try, not a failure), red only for real failures. */
+   Neutral black and white. Colour is kept for meaning only: green = passed, red = failed, amber = retried. */
 :root {
-  --paper: #eef1ee;
-  --paper-2: #e4e9e5;
-  --surface: #fbfcfb;
-  --ink: #17221e;
-  --muted: #5c6a64;
-  --rule: #d3dbd6;
-  --rule-strong: #b9c5be;
-  --signal: #1f6f5f;
+  --paper: #f7f7f7;
+  --paper-2: #efefef;
+  --surface: #ffffff;
+  --ink: #111111;
+  --muted: #666666;
+  --rule: #e3e3e3;
+  --rule-strong: #cfcfcf;
+  --signal: #111111;
   --signal-ink: #ffffff;
-  --signal-soft: #dcebe5;
-  --warn: #a8670f;
-  --warn-soft: #f6e9d3;
-  --pass: #1f7a4d;
-  --pass-soft: #dcefe2;
-  --fail: #b3261e;
-  --fail-soft: #f8e3e0;
+  --signal-soft: #ededed;
+  --warn: #9a5b00;
+  --warn-soft: #f7ecd9;
+  --pass: #17803d;
+  --pass-soft: #e3f3e8;
+  --fail: #c0261b;
+  --fail-soft: #fbe5e3;
 
-  --ui: "Hanken Grotesk", system-ui, sans-serif;
+  --ui: "Inter", system-ui, sans-serif;
   --read: "Source Serif 4", Georgia, serif;
 
   --step--2: 0.75rem;
@@ -32,28 +31,28 @@
   --radius-s: 6px;
   --radius-m: 10px;
   --radius-l: 14px;
-  --lift: 0 1px 2px rgb(23 34 30 / 0.05), 0 4px 14px rgb(23 34 30 / 0.06);
+  --lift: 0 1px 2px rgb(0 0 0 / 0.04), 0 4px 14px rgb(0 0 0 / 0.05);
   color-scheme: light;
 }
 @media (prefers-color-scheme: dark) {
   :root {
-    --paper: #111815;
-    --paper-2: #0d1311;
-    --surface: #18211d;
-    --ink: #e3eae6;
-    --muted: #93a39b;
-    --rule: #26332d;
-    --rule-strong: #34443c;
-    --signal: #6fcfb4;
-    --signal-ink: #0d1a15;
-    --signal-soft: #1b3129;
-    --warn: #e8b04b;
-    --warn-soft: #33281a;
-    --pass: #6fd29a;
-    --pass-soft: #19301f;
-    --fail: #ff8a7e;
-    --fail-soft: #3a1d1b;
-    --lift: 0 1px 2px rgb(0 0 0 / 0.3), 0 6px 18px rgb(0 0 0 / 0.25);
+    --paper: #0f0f0f;
+    --paper-2: #0a0a0a;
+    --surface: #171717;
+    --ink: #ededed;
+    --muted: #9a9a9a;
+    --rule: #262626;
+    --rule-strong: #3a3a3a;
+    --signal: #f2f2f2;
+    --signal-ink: #111111;
+    --signal-soft: #262626;
+    --warn: #e5a83b;
+    --warn-soft: #30260f;
+    --pass: #4cc47a;
+    --pass-soft: #12291a;
+    --fail: #ff7b70;
+    --fail-soft: #361614;
+    --lift: 0 1px 2px rgb(0 0 0 / 0.4), 0 6px 18px rgb(0 0 0 / 0.3);
     color-scheme: dark;
   }
 }
@@ -468,7 +467,7 @@ dialog.upload {
   box-shadow: 0 20px 60px rgb(0 0 0 / 0.2);
 }
 dialog.upload[open] { animation: open 180ms ease-out; }
-dialog.upload::backdrop { background: rgb(13 20 17 / 0.5); backdrop-filter: blur(2px); }
+dialog.upload::backdrop { background: rgb(0 0 0 / 0.45); backdrop-filter: blur(2px); }
 dialog.upload header { display: flex; align-items: center; justify-content: space-between; margin-bottom: 10px; }
 dialog.upload h2 { margin: 0; font-size: var(--step-1); font-weight: 700; }
 .key-form { display: grid; gap: 8px; }
