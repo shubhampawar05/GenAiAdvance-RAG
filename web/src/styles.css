@@ -34,8 +34,9 @@
   --lift: 0 1px 2px rgb(0 0 0 / 0.04), 0 4px 14px rgb(0 0 0 / 0.05);
   color-scheme: light;
 }
+/* Dark: follows the system unless the viewer picked a theme with the header button (data-theme on <html>). */
 @media (prefers-color-scheme: dark) {
-  :root {
+  :root:not([data-theme="light"]) {
     --paper: #0f0f0f;
     --paper-2: #0a0a0a;
     --surface: #171717;
@@ -55,6 +56,26 @@
     --lift: 0 1px 2px rgb(0 0 0 / 0.4), 0 6px 18px rgb(0 0 0 / 0.3);
     color-scheme: dark;
   }
+}
+:root[data-theme="dark"] {
+  --paper: #0f0f0f;
+  --paper-2: #0a0a0a;
+  --surface: #171717;
+  --ink: #ededed;
+  --muted: #9a9a9a;
+  --rule: #262626;
+  --rule-strong: #3a3a3a;
+  --signal: #f2f2f2;
+  --signal-ink: #111111;
+  --signal-soft: #262626;
+  --warn: #e5a83b;
+  --warn-soft: #30260f;
+  --pass: #4cc47a;
+  --pass-soft: #12291a;
+  --fail: #ff7b70;
+  --fail-soft: #361614;
+  --lift: 0 1px 2px rgb(0 0 0 / 0.4), 0 6px 18px rgb(0 0 0 / 0.3);
+  color-scheme: dark;
 }
 
 /* ── Base ─────────────────────────────────────────────────────────────── */
@@ -150,6 +171,12 @@ button:disabled { cursor: not-allowed; }
 .gh { display: grid; place-items: center; width: 34px; height: 34px; border-radius: var(--radius-s); color: var(--muted); }
 .gh:hover { color: var(--ink); background: var(--paper-2); }
 .gh svg { width: 18px; height: 18px; fill: currentColor; }
+.theme-btn {
+  display: grid; place-items: center; width: 34px; height: 34px;
+  background: none; border: 0; border-radius: var(--radius-s); color: var(--muted);
+}
+.theme-btn:hover { color: var(--ink); background: var(--paper-2); }
+.theme-btn svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
 
 .tabs { display: none; }
 
