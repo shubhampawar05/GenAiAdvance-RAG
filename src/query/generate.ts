@@ -11,6 +11,7 @@
  */
 import { config } from "../config.js";
 import { openai } from "../lib/openai.js";
+import { isReasoningModel, withModel } from "../lib/models.js";
 import type { ChunkPayload } from "../lib/qdrant.js";
 import { ANSWER_SYSTEM_PROMPT, buildUserMessage } from "./prompts.js";
 
@@ -21,32 +22,37 @@ import { ANSWER_SYSTEM_PROMPT, buildUserMessage } from "./prompts.js";
  * We deliberately don't cap max_output_tokens: for reasoning models it includes thinking tokens and can cut
  * the answer off mid-sentence or leave it empty.
  */
-function lengthOptions(model: string) {
-  return model.startsWith("gpt-5")
-    ? { text: { verbosity: "low" as const }, reasoning: { effort: "low" as const } }
+function lengthOptions(model: string, effort: string | undefined) {
+  return isReasoningModel(model)
+    ? { text: { verbosity: "low" as const }, reasoning: { effort: (effort ?? "low") as "low" } }
     : {};
 }
 
 /** Non-streaming: returns the whole answer (Step 5's judge needs the full text). */
 export async function generateAnswer(question: string, chunks: ChunkPayload[]): Promise<string> {
-  const res = await openai.responses.create({
-    model: config.models.answer,
-    instructions: ANSWER_SYSTEM_PROMPT,
-    input: buildUserMessage(question, chunks),
-    ...lengthOptions(config.models.answer),
-  });
+  const res = await withModel(config.models.answer, "low", (model, effort) =>
+    openai.responses.create({
+      model,
+      instructions: ANSWER_SYSTEM_PROMPT,
+      input: buildUserMessage(question, chunks),
+      ...lengthOptions(model, effort),
+    }),
+  );
   return res.output_text.trim();
 }
 
 /** Streaming: yields tokens as they arrive, for when the user is waiting on the answer (Step 7). */
 export async function* streamAnswer(question: string, chunks: ChunkPayload[]): AsyncGenerator<string> {
-  const stream = await openai.responses.create({
-    model: config.models.answer,
-    instructions: ANSWER_SYSTEM_PROMPT,
-    input: buildUserMessage(question, chunks),
-    ...lengthOptions(config.models.answer),
-    stream: true,
-  });
+  // The model error arrives when the stream is opened, before any token, so withModel can still swap and retry.
+  const stream = await withModel(config.models.answer, "low", (model, effort) =>
+    openai.responses.create({
+      model,
+      instructions: ANSWER_SYSTEM_PROMPT,
+      input: buildUserMessage(question, chunks),
+      ...lengthOptions(model, effort),
+      stream: true,
+    }),
+  );
   for await (const event of stream) {
     if (event.type === "response.output_text.delta") yield event.delta;
   }
